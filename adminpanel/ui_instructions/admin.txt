@@ -22,7 +22,10 @@ AUDIT LOG SCREEN ("Activity")
     supplier.approve, supplier.reject, supplier.block,
     user.block, user.unblock,
     category.create / update / delete, event_type.create / update / delete,
-    city.create / update / delete
+    city.create / update / delete,
+    plan.create / update / delete,
+    subscription.activate / extend / cancel,
+    listing.approve / reject
 
   Tip: on a supplier detail page show its history with
        {"target_type": "SupplierProfile", "target_id": "<supplier id>"}

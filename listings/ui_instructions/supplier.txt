@@ -1,0 +1,56 @@
+LISTINGS - SUPPLIER APP (#S)
+============================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>
+Ids are never in the URL: send {"id": ...} in the JSON body.
+Errors: {"message": "...", "errors": {"field": ["..."]}}
+
+A listing = one service you sell (e.g. "Wedding Photography, Rs 25,000 per event").
+
+STATUS
+  DRAFT -> (submit) -> PENDING_APPROVAL -> (admin) -> APPROVED  (customers can see it)
+                                                   \-> REJECTED  (see status_reason, fix, submit again)
+  APPROVED -> (pause) -> PAUSED -> (resume) -> APPROVED
+  Editing an APPROVED or PAUSED listing (text, price or photos) sends it back to DRAFT.
+  A PENDING_APPROVAL listing cannot be edited (409).
+
+1. MY LISTINGS SCREEN
+   POST /supplier/listings/search/   {"status": "DRAFT|PENDING_APPROVAL|APPROVED|REJECTED|PAUSED" (optional),
+                                      "page": 1, "page_size": 20}
+   -> {"count", "page", "page_size", "total_pages",
+       "results": [{"id", "title", "category": {"id","name"}, "price", "price_unit", "status",
+                    "cover": {media} or null, "created_at"}]}
+
+2. CREATE / EDIT
+   POST /supplier/listings/create/
+        {"category_id"*, "title"*, "price"* ("25000.00"), "price_unit" (PER_EVENT|PER_DAY|PER_HOUR|
+         PER_PLATE|PER_PACKAGE), "description", "event_type_ids": [1,2], "city_ids": [3,4]}
+        Use GET /catalog/categories/, /catalog/event-types/, /catalog/cities/ for pickers.
+        201 -> full listing, status DRAFT.
+   POST /supplier/listings/detail/   {"id"}
+        -> {..., "description", "event_types": [...], "cities": [...], "media": [...],
+            "status_reason", "submitted_at", "reviewed_at", "updated_at"}
+   POST /supplier/listings/update/   {"id", ...only the fields that changed}
+   POST /supplier/listings/delete/   {"id"}   (photos and videos are deleted too)
+
+3. PHOTOS AND VIDEOS
+   POST /supplier/listings/media/upload/   multipart/form-data: listing_id, file, caption (optional)
+        Photo: JPG, PNG, WEBP (max 5 MB, 10 per listing). Video: MP4 (max 50 MB, 2 per listing).
+        201 -> {"id", "media_type": "IMAGE|VIDEO", "file": "listings/listing12/image_3f2a9c1d.jpg",
+                "file_url": "https://... (temporary, do not save)", "content_type", "size_bytes",
+                "caption", "sort_order", "is_cover"}
+        The first photo becomes the cover automatically.
+   POST /supplier/listings/media/set-cover/  {"id": <media id>}   (photos only)
+   POST /supplier/listings/media/reorder/    {"listing_id", "media_ids": [all media ids in new order]}
+   POST /supplier/listings/media/delete/     {"id": <media id>}
+
+4. PUBLISH
+   POST /supplier/listings/submit/   {"id"}   DRAFT or REJECTED -> PENDING_APPROVAL
+        400 messages to show as they are:
+          "Add at least one photo before submitting."
+          "Your business profile must be approved by admin first."
+          "You need an active subscription plan to publish listings."
+          "Your plan allows N active listings. Pause another listing or upgrade your plan."
+   POST /supplier/listings/pause/    {"id"}   APPROVED -> PAUSED (hidden, frees a plan place)
+   POST /supplier/listings/resume/   {"id"}   PAUSED -> APPROVED (same checks as submit)

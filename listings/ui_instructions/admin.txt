@@ -1,0 +1,28 @@
+LISTINGS - ADMIN PANEL (#A)
+===========================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <admin access token>
+Ids are never in the URL: send {"id": ...} in the JSON body.
+Every approve / reject is saved in the audit log.
+
+LISTING APPROVAL SCREEN
+  POST /admin/listings/search/
+       Body (all optional): {"status": "PENDING_APPROVAL", "supplier_id", "category_id", "city_id",
+                             "search": "title or business name", "page": 1, "page_size": 20}
+       Tip: default tab {"status": "PENDING_APPROVAL"} (oldest first).
+       results[]: {"id", "title", "category", "price", "price_unit", "status", "cover",
+                   "supplier_id", "business_name", "submitted_at", "created_at"}
+
+  POST /admin/listings/detail/   {"id"}
+       Full listing + "media" (file + file_url to preview) + "supplier_email",
+       "supplier_status", "reviewed_by_email".
+
+  POST /admin/listings/approve/  {"id", "reason": "optional"}   only PENDING_APPROVAL
+  POST /admin/listings/reject/   {"id", "reason": "required"}
+       From PENDING_APPROVAL, or from APPROVED/PAUSED to take a live listing down.
+       The supplier sees the reason and can fix and submit again.
+  409 -> action not allowed for the current status.
+
+Customers only see a listing when: listing APPROVED + supplier APPROVED and not blocked +
+category active + supplier has a running subscription.

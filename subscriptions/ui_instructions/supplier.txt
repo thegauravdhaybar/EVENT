@@ -1,0 +1,33 @@
+SUBSCRIPTIONS - SUPPLIER APP (#S)
+=================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>
+Errors: {"message": "...", "errors": {"field": ["..."]}}
+
+A supplier needs a running plan to publish listings. When the plan ends, the
+supplier's listings disappear from customer browse automatically and come back
+when a new plan starts.
+
+1. "MY PLAN" SCREEN
+   GET /supplier/subscription/
+   200: {
+     "has_active_plan": true,
+     "current": {"id", "plan_id", "plan_name", "status", "source", "starts_at", "expires_at",
+                 "price_paid", "max_active_listings", "created_at"} or null,
+     "days_left": 42,
+     "listings_used": 3,          (APPROVED + PENDING_APPROVAL listings)
+     "listings_limit": 10,
+     "upcoming": [ ...same shape... ]   (already bought, starts after the current one)
+   }
+   Show: plan name, "42 days left", "3 of 10 listings used".
+   has_active_plan false -> show "Buy a plan" button.
+
+2. PLANS TO BUY
+   GET /subscriptions/plans/
+   -> [{"id", "name", "description", "duration_months", "price", "max_active_listings", "is_featured"}]
+   Online payment (Razorpay) comes in batch 4. Until then, admin activates a plan
+   after an offline payment.
+
+3. HISTORY
+   GET /supplier/subscription/history/  -> every plan bought, newest first.

@@ -1,0 +1,36 @@
+LISTINGS (browse) - CUSTOMER APP (#C)
+=====================================
+
+Base URL: https://<your-domain>/api/v1
+Browse APIs are public: they work before login (no token needed).
+Ids are never in the URL: send {"id": ...} in the JSON body.
+
+1. HOME: SERVICE TILES
+   GET /browse/categories/
+   -> [{"id", "name", "icon", "listing_count"}]
+   Hide or grey out tiles with listing_count 0.
+
+2. SEARCH / LIST SCREEN
+   POST /browse/listings/search/
+   Body (all optional):
+     {"category_id": 1, "city_id": 3, "event_type_id": 2,
+      "min_price": "5000", "max_price": "50000", "search": "candid",
+      "sort": "newest" | "price_low" | "price_high",
+      "page": 1, "page_size": 20}
+   -> {"count", "page", "page_size", "total_pages",
+       "results": [{"id", "title", "category": {"id","name"}, "price", "price_unit",
+                    "business_name", "supplier_city",
+                    "cover": {"file", "file_url", ...} or null}]}
+   Show cover.file_url as the card image (temporary link; reload the list for fresh links).
+
+3. LISTING DETAIL SCREEN
+   POST /browse/listings/detail/   {"id": 12}
+   -> {..., "description", "event_types": [...], "cities": [...],
+       "media": [{"id", "media_type": "IMAGE|VIDEO", "file", "file_url", "caption", "is_cover"}],
+       "supplier": {"id", "business_name", "city", "about", "photo", "photo_url"}}
+   Supplier phone/email are NOT shown. Contact is shared after admin connects
+   the customer and supplier (batch 3).
+   404 -> listing is no longer available (show "This service is not available").
+
+Price units: PER_EVENT "per event", PER_DAY "per day", PER_HOUR "per hour",
+             PER_PLATE "per plate", PER_PACKAGE "per package".

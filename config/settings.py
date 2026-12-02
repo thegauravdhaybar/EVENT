@@ -55,6 +55,8 @@ INSTALLED_APPS = [
     "accounts",
     "events",
     "adminpanel",
+    "subscriptions",
+    "listings",
 ]
 
 MIDDLEWARE = [
@@ -237,7 +239,11 @@ OTP_RESEND_SECONDS = env_int("OTP_RESEND_SECONDS", 60)
 # ---------------------------------------------------------------------------
 
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
-CORS_ALLOW_ALL_ORIGINS = DEBUG and env_bool("CORS_ALLOW_ALL_IN_DEBUG", True)
+# true = any website may call the API ("*"). Fine while building the UI;
+# set false in production and list your sites in CORS_ALLOWED_ORIGINS.
+CORS_ALLOW_ALL_ORIGINS = env_bool("CORS_ALLOW_ALL_ORIGINS", False) or (
+    DEBUG and env_bool("CORS_ALLOW_ALL_IN_DEBUG", True)
+)
 
 
 # ---------------------------------------------------------------------------
@@ -306,6 +312,12 @@ PROFILE_PHOTO_MAX_MB = env_int("PROFILE_PHOTO_MAX_MB", 2)
 # Supplier KYC documents (PDF, JPG, PNG)
 KYC_MAX_UPLOAD_MB = env_int("KYC_MAX_UPLOAD_MB", 5)
 KYC_MAX_DOCUMENTS = env_int("KYC_MAX_DOCUMENTS", 10)
+
+# Listing photos and videos (videos are MP4)
+LISTING_IMAGE_MAX_MB = env_int("LISTING_IMAGE_MAX_MB", 5)
+LISTING_VIDEO_MAX_MB = env_int("LISTING_VIDEO_MAX_MB", 50)
+LISTING_MAX_IMAGES = env_int("LISTING_MAX_IMAGES", 10)
+LISTING_MAX_VIDEOS = env_int("LISTING_MAX_VIDEOS", 2)
 
 # Django refuses request bodies bigger than this (bytes). Keep it a bit above
 # the biggest file the API accepts through the server.

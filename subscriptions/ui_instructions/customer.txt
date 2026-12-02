@@ -1,0 +1,5 @@
+SUBSCRIPTIONS - CUSTOMER APP (#C)
+=================================
+
+No customer APIs. Customers never see plans or prices of plans.
+(Only listings of suppliers with a running plan appear in browse.)

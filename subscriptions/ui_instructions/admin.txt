@@ -1,0 +1,40 @@
+SUBSCRIPTIONS - ADMIN PANEL (#A)
+================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <admin access token>
+Ids are never in the URL: send {"id": ...} in the JSON body.
+Every change is saved in the audit log.
+
+PLANS SCREEN
+  GET  /admin/subscriptions/plans/           -> all plans (active and inactive)
+       [{"id", "name", "description", "duration_months", "price", "max_active_listings",
+         "is_featured", "is_active", "sort_order", "created_at", "updated_at"}]
+  POST /admin/subscriptions/plans/create/    {"name"*, "duration_months"* (1|3|6|12), "price"* ("1299.00"),
+                                              "max_active_listings"*, "description", "is_featured",
+                                              "is_active", "sort_order"}
+  POST /admin/subscriptions/plans/detail/    {"id"}
+  POST /admin/subscriptions/plans/update/    {"id", ...only changed fields}
+       Changes apply to new purchases only.
+  POST /admin/subscriptions/plans/delete/    {"id"}   409 if anyone bought it -> set is_active=false.
+  Starter plans on the server:  python manage.py seed_plans
+
+SUPPLIER SUBSCRIPTIONS SCREEN
+  POST /admin/subscriptions/search/
+       Body (all optional): {"status": "PENDING|ACTIVE|EXPIRED|CANCELLED", "supplier_id", "plan_id",
+                             "expiring_within_days": 7, "search": "business or email",
+                             "page": 1, "page_size": 20}
+       results[]: {"id", "plan_id", "plan_name", "status", "source", "starts_at", "expires_at",
+                   "price_paid", "max_active_listings", "supplier_id", "business_name",
+                   "supplier_email", "note", "created_by_email", "created_at"}
+       Tip: "Expiring soon" tab = {"expiring_within_days": 7}
+
+  Offline payment -> turn on a plan:
+  POST /admin/subscriptions/activate/   {"supplier_id", "plan_id", "note"* (e.g. "Cash, receipt 552")}
+       Supplier must be APPROVED (else 409). If a plan is running, the new one starts after it.
+
+  POST /admin/subscriptions/extend/     {"id", "days"* (1-365), "reason"*}
+  POST /admin/subscriptions/cancel/     {"id", "reason"*}   Listings hide immediately.
+
+Daily job on the server (marks ended plans EXPIRED for reports):
+  python manage.py expire_subscriptions
