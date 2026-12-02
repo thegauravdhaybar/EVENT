@@ -2,7 +2,7 @@
 python manage.py expire_leads
 
 Marks SENT / VIEWED leads past their expires_at as EXPIRED.
-Run it every hour (cron / Task Scheduler). Batch 4 also runs it from Celery when Redis is set.
+Run it every hour (cron / Task Scheduler). Celery beat also runs it hourly when REDIS_URL is set.
 """
 from django.core.management.base import BaseCommand
 

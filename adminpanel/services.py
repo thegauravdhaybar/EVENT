@@ -32,8 +32,8 @@ def log_action(request, *, action, target, before=None, after=None, reason=""):
     return AuditLog.objects.create(
         actor=request.user if request.user.is_authenticated else None,
         action=action,
-        target_type=target.__class__.__name__,
-        target_id=str(target.pk),
+        target_type=target.__class__.__name__ if target is not None else "",
+        target_id=str(target.pk) if target is not None else "",
         reason=reason or "",
         before=before or {},
         after=after or {},

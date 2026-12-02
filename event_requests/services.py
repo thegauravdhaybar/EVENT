@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from listings.services import visible_listings
+from notifications.services import notify, notify_admins
 from subscriptions.services import get_current_subscription
 
 from .models import Connection, EventRequest, Lead, RequestStatusHistory
@@ -73,6 +74,26 @@ def change_status(event_request, new_status, *, user, note=""):
                 status=Lead.Status.CANCELLED, updated_at=now
             )
 
+    if user is None or user.pk != event_request.customer_id:
+        label = Status(new_status).label
+        notify(
+            event_request.customer,
+            kind="request.status",
+            title=f"Event request #{event_request.pk}: {label}",
+            body=STATUS_MESSAGES.get(new_status, "") + (f" Note: {note}" if note else ""),
+            data={"request_id": event_request.pk, "status": new_status},
+        )
+
+
+# What the customer is told when our team moves their request.
+STATUS_MESSAGES = {
+    Status.UNDER_REVIEW: "Our team is reviewing your request.",
+    Status.SUPPLIERS_CONTACTED: "We have contacted suppliers for your event.",
+    Status.CONFIRMED: "Your event is confirmed.",
+    Status.COMPLETED: "Your event is completed. Thank you!",
+    Status.CANCELLED: "Your request was cancelled.",
+}
+
 
 def add_history(event_request, *, user, note):
     """A timeline entry without a status change (e.g. rescheduled)."""
@@ -97,6 +118,12 @@ def submit_request(event_request, user):
     if not event_request.items.exists():
         raise error("Add at least one service before submitting.")
     change_status(event_request, Status.SUBMITTED, user=user)
+    notify_admins(
+        kind="request.submitted",
+        title=f"New event request #{event_request.pk}",
+        body=f"{event_request.event_type.name} in {event_request.city.name} on {event_request.event_date:%d %b %Y}.",
+        data={"request_id": event_request.pk},
+    )
 
 
 def estimated_total(event_request):
@@ -180,6 +207,15 @@ def send_leads(item, *, listing_ids, admin_user, message=""):
         if created and event_request.status != Status.SUPPLIERS_CONTACTED:
             change_status(event_request, Status.SUPPLIERS_CONTACTED, user=admin_user, note="Leads sent to suppliers.")
 
+    for lead in created:
+        notify(
+            lead.supplier.user,
+            kind="lead.new",
+            title=f"New lead: {item.category.name}",
+            body=f"{event_request.event_type.name} in {event_request.city.name} on "
+                 f"{event_request.event_date:%d %b %Y}. Please answer within {settings.LEAD_EXPIRY_HOURS} hours.",
+            data={"lead_id": lead.pk},
+        )
     return created, skipped
 
 
@@ -221,6 +257,15 @@ def answer_lead(lead, *, new_status, message="", quoted_price=None, decline_reas
         "status", "supplier_message", "quoted_price", "decline_reason", "responded_at", "updated_at",
     ])
 
+    event_request = lead.request_item.request
+    title = f"{lead.supplier.business_name} {new_status.lower()} a lead (request #{event_request.pk})"
+    body = f"Quoted Rs {quoted_price}." if quoted_price is not None else (decline_reason or message)
+    data = {"request_id": event_request.pk, "lead_id": lead.pk}
+    if event_request.assigned_to_id:
+        notify(event_request.assigned_to, kind="lead.answered", title=title, body=body, data=data, email=False)
+    else:
+        notify_admins(kind="lead.answered", title=title, body=body, data=data)
+
 
 def expire_old_leads():
     """Mark unanswered leads past their time as EXPIRED. Returns how many."""
@@ -259,6 +304,22 @@ def connect(lead, *, admin_user, platform_fee=None, agreed_price=None):
             )
     except IntegrityError:
         raise error("This supplier is already connected for this item.")
+
+    category = lead.request_item.category.name
+    notify(
+        event_request.customer,
+        kind="request.connected",
+        title=f"Supplier for {category}: {lead.supplier.business_name}",
+        body="You can now see their phone and email in your event request.",
+        data={"request_id": event_request.pk, "connection_id": connection.pk},
+    )
+    notify(
+        lead.supplier.user,
+        kind="lead.connected",
+        title=f"You are connected with the customer ({category})",
+        body="The customer's phone and email are now in the lead.",
+        data={"lead_id": lead.pk, "connection_id": connection.pk},
+    )
     return connection
 
 

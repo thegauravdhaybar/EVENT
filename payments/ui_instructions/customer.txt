@@ -1,0 +1,5 @@
+PAYMENTS - CUSTOMER APP (#C)
+============================
+
+Nothing here for customers. Only suppliers pay (for their plans).
+Customers deal with suppliers directly after being connected (event_requests).

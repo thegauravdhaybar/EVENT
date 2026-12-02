@@ -30,7 +30,7 @@ Lead (admin -> supplier for one item), Connection (customer <-> supplier contact
 - Audit log: request.assign / status / update / send_leads / connect.
 
 ## Commands
-`python manage.py expire_leads` (run hourly). Batch 4 schedules it with Celery when Redis is set.
+`python manage.py expire_leads` (run hourly). Celery beat runs it when Redis is set (see BATCH_4_NOTES.md).
 
 ## Settings / .env
 New: `LEAD_EXPIRY_HOURS=48` (already in .env.example, default works without adding it).

@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 
 from accounts.models import SupplierProfile
 from adminpanel.services import log_action
+from notifications.services import notify
 from common.permissions import IsAdmin, IsSupplier
 
 from . import services
@@ -262,6 +263,11 @@ class AdminSubscriptionActivateAPIView(APIView):
         log_action(
             request, action="subscription.activate", target=subscription,
             after=dict(output), reason=data["note"],
+        )
+        notify(
+            supplier.user, kind="subscription.activated", title="Plan activated",
+            body=f"Your {plan.name} plan is active until {timezone.localtime(subscription.expires_at):%d %b %Y}.",
+            data={"subscription_id": subscription.pk},
         )
         return Response(output, status=status.HTTP_201_CREATED)
 

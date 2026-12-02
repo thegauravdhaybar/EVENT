@@ -1,0 +1,34 @@
+PAYMENTS - ADMIN PANEL (#A)
+===========================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (admin account)
+
+PURPOSE
+  See every online plan payment, find one quickly when a supplier calls,
+  and open its invoice. Offline payments (cash / bank transfer) are still done
+  with POST /admin/subscriptions/activate/ (batch 2).
+
+1. PAYMENTS LIST
+   POST /admin/payments/search/
+        {"status": "CREATED|PAID|FAILED|EXPIRED", "supplier_id", "plan_id",
+         "date_from", "date_to" (order date, "YYYY-MM-DD"),
+         "search" (invoice no / Razorpay order or payment id / business name / email),
+         "page": 1, "page_size": 20}     all optional
+   -> {"count", ..., "results": [{"id", "supplier_id", "business_name", "supplier_email",
+       "plan_name", "duration_months", "amount", "status", "razorpay_order_id",
+       "razorpay_payment_id", "invoice_number", "subscription_id", "confirmed_by" (VERIFY|WEBHOOK),
+       "failure_reason", "paid_at", "created_at", "updated_at"}]}
+
+2. PAYMENT PAGE
+   POST /admin/payments/detail/  {"id"}  -> same fields + "invoice": {...} (null when not paid)
+
+SUPPORT TIPS
+  "I paid but my plan is not active": search the supplier's email. If the order is
+  CREATED/FAILED, check the payment in the Razorpay dashboard. If it was captured,
+  the webhook will activate it (check the webhook URL/secret). As a last resort use
+  manual activate with a note containing the Razorpay payment id.
+
+RAZORPAY SETUP (once)
+  Dashboard -> Webhooks -> URL https://<your-domain>/api/v1/payments/razorpay/webhook/
+  Events: payment.captured, payment.failed, order.paid.  Secret = RAZORPAY_WEBHOOK_SECRET in .env.

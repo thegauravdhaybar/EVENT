@@ -52,7 +52,7 @@ def activate_subscription(*, supplier, plan, source, created_by=None, note="", s
     period starts when the last one ends (renewal adds time, never loses it).
 
     The supplier row is locked so two activations at the same moment (for
-    example payment verify + webhook in batch 4) cannot overlap.
+    example payment verify + webhook at the same moment) cannot overlap.
     """
     with transaction.atomic():
         SupplierProfile.objects.select_for_update().get(pk=supplier.pk)
@@ -97,11 +97,83 @@ def cancel_subscription(subscription, reason=""):
 
 
 def expire_finished_subscriptions():
-    """Mark ACTIVE rows whose end date has passed as EXPIRED. Returns how many."""
-    return SupplierSubscription.objects.filter(
-        status=SupplierSubscription.Status.ACTIVE,
-        expires_at__lte=timezone.now(),
-    ).update(status=SupplierSubscription.Status.EXPIRED, updated_at=timezone.now())
+    """
+    Mark ACTIVE rows whose end date has passed as EXPIRED and tell the supplier
+    (unless a renewal already continues it). Returns how many.
+    """
+    from notifications.services import notify
+
+    now = timezone.now()
+    finished = list(
+        SupplierSubscription.objects.filter(status=SupplierSubscription.Status.ACTIVE, expires_at__lte=now)
+        .select_related("supplier__user", "plan")
+    )
+    SupplierSubscription.objects.filter(pk__in=[sub.pk for sub in finished]).update(
+        status=SupplierSubscription.Status.EXPIRED, updated_at=now
+    )
+    for subscription in finished:
+        if get_current_subscription(subscription.supplier) is None:
+            notify(
+                subscription.supplier.user,
+                kind="subscription.expired",
+                title="Your plan has ended",
+                body=f"Your {subscription.plan.name} plan has ended and your listings are hidden. "
+                     "Renew to show them again.",
+                data={"subscription_id": subscription.pk},
+            )
+    return len(finished)
+
+
+def send_renewal_reminders():
+    """
+    Remind suppliers whose plan ends soon (SUBSCRIPTION_REMINDER_DAYS, e.g. 7, 3, 1)
+    and who have not renewed. Each reminder is sent once. Returns how many were sent.
+    """
+    from django.conf import settings
+
+    from notifications.services import notify
+
+    from .models import SubscriptionReminder
+
+    marks = sorted(settings.SUBSCRIPTION_REMINDER_DAYS)  # e.g. [1, 3, 7]
+    if not marks:
+        return 0
+    now = timezone.now()
+    sent = 0
+    ending_soon = active_subscriptions(now).filter(expires_at__lte=now + timedelta(days=marks[-1]))
+    for subscription in ending_soon.select_related("supplier__user", "plan"):
+        renewed = SupplierSubscription.objects.filter(
+            supplier=subscription.supplier,
+            status=SupplierSubscription.Status.ACTIVE,
+            expires_at__gt=subscription.expires_at,
+        ).exists()
+        if renewed:
+            continue
+
+        # The smallest mark we are inside, e.g. 2.5 days left -> the "3 days" reminder.
+        seconds_left = (subscription.expires_at - now).total_seconds()
+        mark = next(day for day in marks if seconds_left <= day * 86400)
+        already = set(subscription.reminders.values_list("days_before", flat=True))
+        if mark in already:
+            continue
+        # Also mark the bigger ones as done, so a late job never sends 7 after 3.
+        SubscriptionReminder.objects.bulk_create(
+            [SubscriptionReminder(subscription=subscription, days_before=day) for day in marks
+             if day >= mark and day not in already],
+            ignore_conflicts=True,
+        )
+        days = max(int(seconds_left // 86400), 0)
+        when = "today" if days == 0 else f"in {days} day(s)"
+        notify(
+            subscription.supplier.user,
+            kind="subscription.reminder",
+            title="Your plan ends soon",
+            body=f"Your {subscription.plan.name} plan ends {when} "
+                 f"({timezone.localtime(subscription.expires_at):%d %b %Y}). Renew now to keep your listings live.",
+            data={"subscription_id": subscription.pk, "days_left": days},
+        )
+        sent += 1
+    return sent
 
 
 def days_left(subscription):

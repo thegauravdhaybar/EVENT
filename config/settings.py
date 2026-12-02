@@ -58,6 +58,8 @@ INSTALLED_APPS = [
     "subscriptions",
     "listings",
     "event_requests",
+    "payments",
+    "notifications",
 ]
 
 MIDDLEWARE = [
@@ -201,6 +203,7 @@ REST_FRAMEWORK = {
         "auth_register": os.getenv("THROTTLE_REGISTER", "10/hour"),
         "auth_otp": os.getenv("THROTTLE_OTP", "5/minute"),
         "auth_password": os.getenv("THROTTLE_PASSWORD", "5/minute"),
+        "payments": os.getenv("THROTTLE_PAYMENTS", "20/minute"),
     },
     "NUM_PROXIES": env_int("DJANGO_NUM_PROXIES", 0),
 }
@@ -327,6 +330,74 @@ LEAD_EXPIRY_HOURS = env_int("LEAD_EXPIRY_HOURS", 48)
 # the biggest file the API accepts through the server.
 DATA_UPLOAD_MAX_MEMORY_SIZE = env_int("DATA_UPLOAD_MAX_MEMORY_SIZE", 10 * 1024 * 1024)
 FILE_UPLOAD_MAX_MEMORY_SIZE = DATA_UPLOAD_MAX_MEMORY_SIZE
+
+
+# ---------------------------------------------------------------------------
+# Background jobs (Celery)
+#
+# REDIS_URL set   -> tasks go to Redis; run a worker and beat (see BATCH_4_NOTES.md).
+# REDIS_URL empty -> no Redis needed: tasks run straight away inside the request
+#                    ("eager"), and scheduled jobs run from management commands
+#                    (Task Scheduler / cron).
+# ---------------------------------------------------------------------------
+
+from celery.schedules import crontab  # noqa: E402
+
+CELERY_BROKER_URL = REDIS_URL or "memory://"
+CELERY_TASK_ALWAYS_EAGER = not REDIS_URL
+CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_BEAT_SCHEDULE = {
+    "expire-leads-hourly": {
+        "task": "event_requests.tasks.expire_leads_task",
+        "schedule": crontab(minute=5),
+    },
+    "expire-subscriptions-daily": {
+        "task": "subscriptions.tasks.expire_subscriptions_task",
+        "schedule": crontab(hour=0, minute=10),
+    },
+    "subscription-reminders-daily": {
+        "task": "subscriptions.tasks.send_subscription_reminders_task",
+        "schedule": crontab(hour=9, minute=0),
+    },
+    "expire-payment-orders-daily": {
+        "task": "payments.tasks.expire_old_orders_task",
+        "schedule": crontab(hour=1, minute=0),
+    },
+}
+
+# Days before the plan ends when the supplier gets a reminder.
+SUBSCRIPTION_REMINDER_DAYS = [int(day) for day in env_list("SUBSCRIPTION_REMINDER_DAYS", "7,3,1")]
+
+
+# ---------------------------------------------------------------------------
+# Payments (Razorpay)
+# ---------------------------------------------------------------------------
+
+RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+PAYMENT_CURRENCY = "INR"
+# Unpaid orders older than this are marked EXPIRED by the daily job.
+PAYMENT_ORDER_EXPIRY_HOURS = env_int("PAYMENT_ORDER_EXPIRY_HOURS", 24)
+
+# Printed on invoices.
+INVOICE_COMPANY_NAME = os.getenv("INVOICE_COMPANY_NAME", "Event Marketplace")
+INVOICE_COMPANY_ADDRESS = os.getenv("INVOICE_COMPANY_ADDRESS", "")
+INVOICE_GSTIN = os.getenv("INVOICE_GSTIN", "")
+
+
+# ---------------------------------------------------------------------------
+# Notifications
+# ---------------------------------------------------------------------------
+
+# false = only in-app notifications, no emails.
+NOTIFICATION_EMAILS = env_bool("NOTIFICATION_EMAILS", True)
+# Firebase service account JSON file for mobile push. Empty = push turned off.
+# Needs: pip install firebase-admin
+FCM_CREDENTIALS_FILE = os.getenv("FCM_CREDENTIALS_FILE", "")
 
 
 # ---------------------------------------------------------------------------

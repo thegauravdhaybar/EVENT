@@ -1,0 +1,55 @@
+PAYMENTS - SUPPLIER APP (#S)
+============================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (supplier account)
+Ids are never in the URL: send {"id": ...} in the JSON body.
+Errors: {"message": "...", "errors": {"field": ["..."]}}  -> show "message" as it is.
+
+PURPOSE
+  The supplier buys or renews a plan online with Razorpay. The price always
+  comes from the server (the app never sends an amount). Renewing while a plan
+  is running adds the new period after the current one ends.
+
+1. CHOOSE A PLAN
+   GET /subscriptions/plans/   (batch 2) -> show cards, "Buy" button per plan.
+   GET /supplier/subscription/ -> current plan and days left.
+
+2. PAY
+   a) POST /supplier/payments/create-order/  {"plan_id"}
+      201 -> {"payment": {"id", "plan_name", "amount": "1299.00", "status": "CREATED", ...},
+              "checkout": {"key", "order_id", "amount" (paise), "currency", "name", "description",
+                           "prefill": {"name", "email", "contact"}}}
+      409 account not approved yet, 503 online payment not set up, 502 Razorpay did not answer.
+
+   b) Open Razorpay Checkout with the "checkout" values:
+        Android: com.razorpay:checkout   iOS: razorpay-pod   Web: https://checkout.razorpay.com/v1/checkout.js
+        options = {key, order_id, amount, currency, name, description, prefill}
+
+   c) On success checkout gives 3 values. Send them as they are:
+      POST /supplier/payments/verify/
+           {"razorpay_order_id", "razorpay_payment_id", "razorpay_signature"}
+      200 -> payment with "status": "PAID", "invoice_number", "subscription_id"
+      Then reload GET /supplier/subscription/.
+
+      If verify fails (400) or the app closes before verify: do NOT ask the user to
+      pay again. Razorpay tells the server directly (webhook) and the plan turns on
+      within a few minutes. Show "Payment is being confirmed" and refresh
+      /supplier/payments/search/ after a short while.
+
+   d) Payment failed / cancelled in checkout: nothing to call. The user can press
+      "Buy" again (a new order is made). Unpaid orders become EXPIRED after 24 hours.
+
+3. PAYMENT HISTORY
+   POST /supplier/payments/search/  {"status": "CREATED|PAID|FAILED|EXPIRED" (optional), "page", "page_size"}
+   -> {"count", ..., "results": [{"id", "plan_name", "duration_months", "amount", "currency", "status",
+       "razorpay_order_id", "razorpay_payment_id", "invoice_number", "subscription_id",
+       "failure_reason", "paid_at", "created_at"}]}
+
+4. INVOICE  (PAID only)
+   POST /supplier/payments/invoice/  {"id"}
+   -> {"invoice_number", "invoice_date", "seller": {"name","address","gstin"},
+       "buyer": {"business_name","owner_name","address","city","email","phone"},
+       "item": {"description","period_from","period_to"},
+       "amount", "currency", "note", "razorpay_payment_id", "paid_at"}
+   Render it as a printable page (or PDF on the phone).

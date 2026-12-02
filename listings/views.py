@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 
 from accounts.models import SupplierProfile
 from adminpanel.services import log_action
+from notifications.services import notify
 from common.permissions import IsAdmin, IsSupplier
 from events.models import Category
 
@@ -369,6 +370,10 @@ class AdminListingApproveAPIView(APIView):
 
         before, after = services.review_listing(listing, approve=True, admin_user=request.user, reason=data["reason"])
         log_action(request, action="listing.approve", target=listing, before=before, after=after, reason=data["reason"])
+        notify(
+            listing.supplier.user, kind="listing.approved", title="Listing approved",
+            body=f'"{listing.title}" is now live for customers.', data={"listing_id": listing.pk},
+        )
         return Response(AdminListingDetailSerializer(listing, context={"request": request}).data)
 
 
@@ -395,6 +400,10 @@ class AdminListingRejectAPIView(APIView):
 
         before, after = services.review_listing(listing, approve=False, admin_user=request.user, reason=data["reason"])
         log_action(request, action="listing.reject", target=listing, before=before, after=after, reason=data["reason"])
+        notify(
+            listing.supplier.user, kind="listing.rejected", title="Listing needs changes",
+            body=f'"{listing.title}" was not approved. Reason: {data["reason"]}', data={"listing_id": listing.pk},
+        )
         return Response(AdminListingDetailSerializer(listing, context={"request": request}).data)
 
 

@@ -17,6 +17,8 @@ urlpatterns = [
     path("api/v1/", include("subscriptions.urls")),
     path("api/v1/", include("listings.urls")),
     path("api/v1/", include("event_requests.urls")),
+    path("api/v1/", include("payments.urls")),
+    path("api/v1/", include("notifications.urls")),
 ]
 
 # Local files (only when S3 is not set up and DEBUG is on, i.e. on your laptop).

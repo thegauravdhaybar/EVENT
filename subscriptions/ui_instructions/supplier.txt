@@ -26,8 +26,8 @@ when a new plan starts.
 2. PLANS TO BUY
    GET /subscriptions/plans/
    -> [{"id", "name", "description", "duration_months", "price", "max_active_listings", "is_featured"}]
-   Online payment (Razorpay) comes in batch 4. Until then, admin activates a plan
-   after an offline payment.
+   "Buy" button: pay online with Razorpay, see payments/ui_instructions/supplier.txt.
+   Offline payment (cash / bank): admin activates the plan by hand.
 
 3. HISTORY
    GET /supplier/subscription/history/  -> every plan bought, newest first.

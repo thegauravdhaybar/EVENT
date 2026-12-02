@@ -1,0 +1,28 @@
+NOTIFICATIONS - ADMIN PANEL (#A)
+================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (admin account)
+
+PURPOSE
+  Admin bell (in-app only, no emails) + announcements to users.
+
+  Kinds an admin gets:
+    request.submitted  a customer sent a new event request (data: request_id)
+    lead.answered      a supplier accepted / quoted / declined (data: request_id, lead_id)
+                       goes to the assigned admin, or to all admins when nobody is assigned
+
+1. BELL
+   GET  /admin/notifications/unread-count/
+   POST /admin/notifications/search/     {"is_read", "kind", "page", "page_size"}
+   POST /admin/notifications/mark-read/  {"ids": [..]} or {"all": true}
+   POST /admin/notifications/devices/register/ | unregister/   (only if the panel uses web push)
+   Same request/response shapes as the customer/supplier files.
+
+2. ANNOUNCEMENT
+   POST /admin/notifications/broadcast/
+        {"audience": "ALL|SUPPLIER|CUSTOMER", "title" (max 150), "body", "send_email": false}
+   201 -> {"sent": 120}
+   In-app + push to every active user in the group. send_email=true also emails
+   them (slow for big lists unless Redis + Celery worker are running).
+   Saved in the audit log as notification.broadcast.

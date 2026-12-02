@@ -1,0 +1,35 @@
+NOTIFICATIONS - CUSTOMER APP (#C)
+=================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (customer account)
+
+PURPOSE
+  The bell icon. Every notification is stored here; some are also emailed and
+  pushed to the phone. Customers get updates about their event requests.
+
+  Kinds a customer gets:
+    request.status     our team moved the request (data: request_id, status)
+    request.connected  a supplier was connected (data: request_id, connection_id)
+    announcement       message from our team
+  Use "kind" + "data" to open the right screen when tapped.
+
+1. BELL BADGE
+   GET /customer/notifications/unread-count/  -> {"unread_count": 3}
+   Poll it when the app opens / comes to the foreground.
+
+2. LIST
+   POST /customer/notifications/search/  {"is_read": true|false (optional), "kind" (optional), "page", "page_size"}
+   -> {"count", "page", "page_size", "total_pages", "unread_count",
+       "results": [{"id", "kind", "title", "body", "data": {...}, "is_read", "read_at", "created_at"}]}  newest first
+
+3. MARK READ
+   POST /customer/notifications/mark-read/  {"ids": [1, 2]}   or   {"all": true}
+   -> {"marked", "unread_count"}
+
+4. PUSH (Firebase)
+   After login and when Firebase gives a new token:
+     POST /customer/notifications/devices/register/    {"token", "platform": "ANDROID|IOS|WEB"}
+   On logout (before deleting the JWT):
+     POST /customer/notifications/devices/unregister/  {"token"}
+   Push payload "data" has: kind, notification_id and the same ids as above.

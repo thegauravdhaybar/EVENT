@@ -5,7 +5,8 @@ Mark finished subscriptions as EXPIRED.
 
 Listings of expired suppliers are already hidden from customers by the browse
 query (it checks the dates), so this command only keeps statuses tidy for
-reports. Run it once a day: Windows Task Scheduler, cron, or Celery (batch 4).
+reports and tells suppliers their plan ended. Run it once a day: Windows Task
+Scheduler or cron, or let Celery beat run it when REDIS_URL is set.
 """
 from django.core.management.base import BaseCommand
 

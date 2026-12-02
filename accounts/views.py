@@ -19,6 +19,7 @@ from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 
 from adminpanel.services import log_action
+from notifications.services import notify
 from common.permissions import IsAdmin, IsCustomer, IsSupplier
 
 from . import services
@@ -569,6 +570,13 @@ class AdminSupplierStatusAPIView(APIView):
             request, action=f"supplier.{self.action}", target=profile,
             before=before, after=after, reason=data["reason"],
         )
+        messages = {
+            "APPROVED": ("Your account is approved", "You can now buy a plan and publish listings."),
+            "REJECTED": ("Your account was not approved", f"Reason: {data['reason']}. Update your details and KYC."),
+            "BLOCKED": ("Your account is blocked", f"Reason: {data['reason']}. Contact support."),
+        }
+        title, body = messages[self.new_status]
+        notify(profile.user, kind=f"supplier.{self.action}", title=title, body=body, data={"supplier_id": profile.pk})
         return Response(AdminSupplierDetailSerializer(profile, context={"request": request}).data)
 
 
