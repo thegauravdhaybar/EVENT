@@ -1,0 +1,80 @@
+EVENT REQUESTS - CUSTOMER APP (#C)
+==================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (customer account)
+Ids are never in the URL: send {"id": ...} in the JSON body.
+Errors: {"message": "...", "errors": {"field": ["..."]}}  -> show "message" as it is.
+
+PURPOSE
+  The customer plans an event and builds a "package": one request with the
+  services they need (Photography, Catering, Decoration...). Our team finds
+  suppliers, and when a supplier agrees we connect them: then the customer
+  sees the supplier's phone and email.
+
+STATUS (show as a progress bar)
+  DRAFT                -> customer is still editing (only the customer sees it)
+  SUBMITTED            -> sent to our team
+  UNDER_REVIEW         -> our team is working on it
+  SUPPLIERS_CONTACTED  -> suppliers were asked
+  CONFIRMED            -> customer confirmed after being connected
+  COMPLETED            -> event done
+  CANCELLED            -> see cancel_reason
+
+1. MY EVENTS SCREEN
+   POST /customer/requests/search/   {"status" (optional), "page": 1, "page_size": 20}
+   -> {"count", "page", "page_size", "total_pages",
+       "results": [{"id", "event_type": {"id","name"}, "event_date", "city": {"id","name","state"},
+                    "guest_count", "status", "item_count", "created_at"}]}
+
+2. PLAN AN EVENT (step 1: details)
+   POST /customer/requests/create/
+        {"event_type_id"*, "event_date"* ("2027-02-14", must be in the future), "city_id"*,
+         "venue", "guest_count", "budget" ("200000.00"), "notes"}
+        Pickers: GET /catalog/event-types/, GET /catalog/cities/
+        201 -> full request (below), status DRAFT.
+
+   Full request (returned by create, detail, update, items/*, submit, cancel, confirm):
+     {"id", "event_type", "event_date", "city", "guest_count", "status", "item_count",
+      "venue", "budget", "notes", "cancel_reason",
+      "items": [{"id", "category": {"id","name"},
+                 "preferred_listing": {"id","title","price","price_unit"} or null,
+                 "quantity", "notes"}],
+      "estimated_total": "50000.00",   (preferred listing price x quantity, items without a listing are not counted)
+      "connections": [ ...see 5... ],
+      "submitted_at", "confirmed_at", "completed_at", "cancelled_at", "created_at", "updated_at"}
+
+3. PLAN AN EVENT (step 2: add services)  -- only while DRAFT
+   POST /customer/requests/items/add/
+        {"request_id"*, "category_id"*, "preferred_listing_id" (optional, from browse),
+         "quantity" (default 1), "notes"}
+        Tip: on a listing page add a button "Add to my event" that sends preferred_listing_id.
+        The listing must be in the same category and still visible.
+   POST /customer/requests/items/update/  {"id": <item id>, "quantity", "notes", "preferred_listing_id" (null = remove)}
+   POST /customer/requests/items/remove/  {"id": <item id>}
+   POST /customer/requests/update/        {"id", ...changed details}
+   POST /customer/requests/delete/        {"id"}   (drafts only)
+   Max 30 services per request.
+
+4. SEND IT
+   POST /customer/requests/submit/  {"id"}   DRAFT -> SUBMITTED
+        400 when: no services added, or event date is not in the future.
+   After submit the request is locked. To change it, ask support (admin can reschedule),
+   or cancel and create a new one.
+
+5. AFTER WE CONNECT YOU
+   POST /customer/requests/detail/  {"id"}
+   "connections": [{"id", "request_item_id", "category",
+                    "supplier": {"id","business_name","owner_name","city","email","phone","photo_url"},
+                    "agreed_price", "connected_at", "job_done_at"}]
+   Show a "Call" / "Email" button for each connected supplier.
+
+   POST /customer/requests/confirm/  {"id"}   SUPPLIERS_CONTACTED -> CONFIRMED
+        Allowed only after at least one connection.
+
+6. CANCEL
+   POST /customer/requests/cancel/  {"id", "reason"*}   any open status -> CANCELLED
+
+7. TIMELINE
+   POST /customer/requests/timeline/  {"id"}
+   -> [{"from_status", "to_status", "note", "created_at"}]  oldest first

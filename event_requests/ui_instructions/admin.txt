@@ -1,0 +1,69 @@
+EVENT REQUESTS - ADMIN PANEL (#A)
+=================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (admin account)
+Ids are never in the URL: send ids in the JSON body.
+Errors: {"message": "...", "errors": {"field": ["..."]}}
+
+PURPOSE
+  The request inbox. Customers submit event requests (a list of services).
+  Admin reviews them, finds matching suppliers, sends them "leads", and when a
+  supplier accepts or quotes, admin "connects" them: from then on both sides
+  see each other's phone and email.
+
+FLOW
+  SUBMITTED -> (optional) UNDER_REVIEW -> send leads (auto: SUPPLIERS_CONTACTED)
+  -> supplier accepts/quotes -> connect -> customer confirms (CONFIRMED)
+  -> supplier marks job done -> admin sets COMPLETED.
+  Cancel is possible from any open status (a note/reason is required).
+  Cancelling also cancels leads that suppliers have not answered yet.
+
+1. INBOX
+   POST /admin/requests/search/
+        {"status", "city_id", "event_type_id", "date_from", "date_to" (event date range, "YYYY-MM-DD"),
+         "assigned_to_id", "unassigned": true, "search" (customer name / email / phone / "#12"),
+         "page": 1, "page_size": 20}       all optional; drafts are never shown
+   -> {"count", ..., "results": [{"id", "event_type", "event_date", "city", "guest_count", "status",
+       "item_count", "customer_id", "customer_email", "assigned_to_email", "submitted_at", "created_at"}]}
+   GET  /admin/requests/counts/   -> {"SUBMITTED": 4, "UNDER_REVIEW": 2, ...}  (tabs / badges)
+
+2. REQUEST PAGE
+   POST /admin/requests/detail/  {"id"}
+   -> everything the customer sees, plus:
+      "customer": {"full_name","email","phone"},
+      "assigned_to_id", "assigned_to_email", "first_response_at",
+      "items": [{..., "leads": [{"id","supplier_id","business_name","listing","status",
+                 "admin_message","supplier_message","quoted_price","decline_reason",
+                 "expires_at","viewed_at","responded_at","is_connected"}]}],
+      "connections": [{..., "lead_id", "platform_fee", "connected_by_email"}],
+      "admin_notes": [{"id","author_email","text","created_at"}],
+      "history": [{"from_status","to_status","note","created_at"}]
+   All actions below return this same full request.
+
+   POST /admin/requests/assign/        {"id", "admin_id"}  (null = unassign)
+   POST /admin/requests/notes/add/     {"id", "text"}      internal, customer never sees it
+   POST /admin/requests/change-status/ {"id", "status", "note"}  note required for CANCELLED
+        Wrong moves give 400 with the reason (e.g. SUBMITTED -> COMPLETED).
+   POST /admin/requests/update/        {"id", "event_date", "venue", "guest_count", "note"*}
+        Reschedule / correct details. The note goes to the timeline.
+
+3. FIND SUPPLIERS FOR ONE SERVICE (item)
+   POST /admin/requests/suggest-suppliers/  {"item_id"}
+   -> [{"listing_id","title","price","price_unit","supplier_id","business_name",
+        "already_sent": true/false, "within_budget": true/false/null}]
+   Only live listings in the same category that serve the request's city
+   (supplier approved, running subscription). Cheapest first.
+
+4. SEND LEADS
+   POST /admin/requests/send-to-suppliers/  {"item_id", "listing_ids": [..] (max 20), "message"}
+   201 -> full request + "created_lead_ids": [..], "skipped_listing_ids": [..]
+   A supplier gets one lead per item; repeats are skipped, not errors.
+   Leads expire after LEAD_EXPIRY_HOURS (default 48) if the supplier does not answer.
+
+5. CONNECT
+   POST /admin/requests/connect/  {"lead_id", "agreed_price" (default = quoted price), "platform_fee"}
+   Only ACCEPTED or QUOTED leads. After this the customer sees the supplier contact
+   and the supplier sees the customer contact.
+
+Audit log actions: request.assign, request.status, request.update, request.send_leads, request.connect

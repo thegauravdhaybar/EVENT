@@ -1,0 +1,179 @@
+"""
+Customer event requests (the "package"), supplier leads and connections.
+
+Flow:
+  1. Customer builds a DRAFT request with items (Photography x1, Band x1 ...) and submits it.
+  2. Admin reviews it, picks matching suppliers per item and sends them LEADS.
+  3. Suppliers accept, decline or send a quote.
+  4. Admin CONNECTS the customer with a supplier: both now see each other's contact.
+  5. Request is CONFIRMED, then COMPLETED after the event.
+
+Request status:
+  DRAFT -> SUBMITTED -> UNDER_REVIEW -> SUPPLIERS_CONTACTED -> CONFIRMED -> COMPLETED
+  CANCELLED is allowed from every status except COMPLETED.
+"""
+from django.conf import settings
+from django.db import models
+
+
+class EventRequest(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
+        SUBMITTED = "SUBMITTED", "Submitted"
+        UNDER_REVIEW = "UNDER_REVIEW", "Under review"
+        SUPPLIERS_CONTACTED = "SUPPLIERS_CONTACTED", "Suppliers contacted"
+        CONFIRMED = "CONFIRMED", "Confirmed"
+        COMPLETED = "COMPLETED", "Completed"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    customer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="event_requests",
+    )
+    event_type = models.ForeignKey("events.EventType", on_delete=models.PROTECT, related_name="requests")
+    event_date = models.DateField()
+    city = models.ForeignKey("events.City", on_delete=models.PROTECT, related_name="requests")
+    venue = models.CharField(max_length=255, blank=True)
+    guest_count = models.PositiveIntegerField(default=0)
+    budget = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    notes = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_requests",
+    )
+    cancel_reason = models.TextField(blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    first_response_at = models.DateTimeField(null=True, blank=True)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "event_date"]),
+        ]
+
+    def __str__(self):
+        return f"Request #{self.pk} ({self.status})"
+
+
+class EventRequestItem(models.Model):
+    """One service the customer needs, e.g. Photography x 1."""
+
+    request = models.ForeignKey(EventRequest, on_delete=models.CASCADE, related_name="items")
+    category = models.ForeignKey("events.Category", on_delete=models.PROTECT, related_name="request_items")
+    # Optional: a listing the customer liked while browsing.
+    preferred_listing = models.ForeignKey(
+        "listings.Listing",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    quantity = models.PositiveIntegerField(default=1)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.category} x {self.quantity}"
+
+
+class RequestStatusHistory(models.Model):
+    """Timeline shown to the customer and admin."""
+
+    request = models.ForeignKey(EventRequest, on_delete=models.CASCADE, related_name="history")
+    from_status = models.CharField(max_length=20, blank=True)
+    to_status = models.CharField(max_length=20)
+    note = models.TextField(blank=True)
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
+class RequestNote(models.Model):
+    """Internal admin note. Never shown to customers or suppliers."""
+
+    request = models.ForeignKey(EventRequest, on_delete=models.CASCADE, related_name="admin_notes")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    text = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+
+class Lead(models.Model):
+    """A request item sent by admin to one supplier."""
+
+    class Status(models.TextChoices):
+        SENT = "SENT", "Sent"
+        VIEWED = "VIEWED", "Viewed"
+        ACCEPTED = "ACCEPTED", "Accepted"
+        DECLINED = "DECLINED", "Declined"
+        QUOTED = "QUOTED", "Quoted"
+        EXPIRED = "EXPIRED", "Expired"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    request_item = models.ForeignKey(EventRequestItem, on_delete=models.CASCADE, related_name="leads")
+    supplier = models.ForeignKey("accounts.SupplierProfile", on_delete=models.CASCADE, related_name="leads")
+    listing = models.ForeignKey("listings.Listing", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.SENT, db_index=True)
+    admin_message = models.TextField(blank=True)
+    supplier_message = models.TextField(blank=True)
+    quoted_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    decline_reason = models.TextField(blank=True)
+    expires_at = models.DateTimeField()
+    viewed_at = models.DateTimeField(null=True, blank=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
+    sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["request_item", "supplier"], name="one_lead_per_item_and_supplier"),
+        ]
+
+    def __str__(self):
+        return f"Lead #{self.pk} ({self.status})"
+
+
+class Connection(models.Model):
+    """Admin joined a customer and a supplier for one item. Contact details are now shared."""
+
+    request = models.ForeignKey(EventRequest, on_delete=models.CASCADE, related_name="connections")
+    request_item = models.ForeignKey(EventRequestItem, on_delete=models.CASCADE, related_name="connections")
+    supplier = models.ForeignKey("accounts.SupplierProfile", on_delete=models.CASCADE, related_name="connections")
+    lead = models.OneToOneField(Lead, on_delete=models.SET_NULL, null=True, blank=True, related_name="connection")
+    agreed_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    # Optional, only for reports. No payout system.
+    platform_fee = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    connected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    connected_at = models.DateTimeField(auto_now_add=True)
+    job_done_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["connected_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["request_item", "supplier"], name="one_connection_per_item_and_supplier"),
+        ]

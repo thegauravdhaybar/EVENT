@@ -1,0 +1,674 @@
+"""
+Event request APIs.
+
+#A = admin   #S = supplier   #C = customer
+Ids are never in the URL; they go in the JSON body.
+"""
+import math
+
+from django.db.models import Count, Q
+from django.shortcuts import get_object_or_404
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.models import User
+from adminpanel.services import log_action
+from common.permissions import IsAdmin, IsCustomer, IsSupplier
+
+from . import services
+from .models import Connection, EventRequest, EventRequestItem, Lead, RequestNote
+from .serializers import (
+    AcceptInputSerializer,
+    AdminRequestCardSerializer,
+    AdminRequestDetailSerializer,
+    AdminRequestSearchInputSerializer,
+    AdminRequestUpdateInputSerializer,
+    AssignInputSerializer,
+    ChangeStatusInputSerializer,
+    ConnectInputSerializer,
+    CustomerRequestSearchInputSerializer,
+    HistorySerializer,
+    IdInputSerializer,
+    ItemAddInputSerializer,
+    ItemIdInputSerializer,
+    ItemUpdateInputSerializer,
+    NoteInputSerializer,
+    QuoteInputSerializer,
+    ReasonInputSerializer,
+    RequestCardSerializer,
+    RequestDetailSerializer,
+    RequestInputSerializer,
+    SendLeadsInputSerializer,
+    SuggestionSerializer,
+    SupplierLeadCardSerializer,
+    SupplierLeadDetailSerializer,
+    SupplierLeadSearchInputSerializer,
+)
+
+
+def page_response(queryset, serializer_class, filters, request):
+    page, page_size = filters["page"], filters["page_size"]
+    total = queryset.count()
+    start = (page - 1) * page_size
+    return Response({
+        "count": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": math.ceil(total / page_size),
+        "results": serializer_class(
+            queryset[start:start + page_size], many=True, context={"request": request}
+        ).data,
+    })
+
+
+def request_queryset():
+    """Requests with what the customer screens need."""
+    return EventRequest.objects.select_related("event_type", "city", "customer").prefetch_related(
+        "items__category",
+        "items__preferred_listing",
+        "connections__supplier__user",
+        "connections__request_item__category",
+    )
+
+
+def admin_request_queryset():
+    return request_queryset().select_related("assigned_to", "customer__customer_profile").prefetch_related(
+        "items__leads__supplier",
+        "items__leads__listing",
+        "items__leads__connection",
+        "connections__connected_by",
+        "admin_notes__author",
+        "history",
+    )
+
+
+def lead_queryset():
+    return Lead.objects.select_related(
+        "listing",
+        "request_item__category",
+        "request_item__request__event_type",
+        "request_item__request__city",
+        "request_item__request__customer__customer_profile",
+        "connection",
+    )
+
+
+# ===========================================================================
+# Customer: my requests  (#C)
+# ===========================================================================
+
+def get_my_request(request, request_id):
+    """A request of the logged in customer. Other customers' requests give 404."""
+    return get_object_or_404(request_queryset(), pk=request_id, customer=request.user)
+
+
+def get_my_item(request, item_id):
+    return get_object_or_404(
+        EventRequestItem.objects.select_related("request"), pk=item_id, request__customer=request.user
+    )
+
+
+def detail_response(request, event_request_id, status_code=status.HTTP_200_OK):
+    """Re-read the request so the answer always shows fresh data."""
+    event_request = get_my_request(request, event_request_id)
+    return Response(RequestDetailSerializer(event_request, context={"request": request}).data, status=status_code)
+
+
+class MyRequestSearchAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/search/  {"status"?, "page", "page_size"}"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = CustomerRequestSearchInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        filters = serializer.validated_data
+
+        requests = request_queryset().filter(customer=request.user)
+        if filters.get("status"):
+            requests = requests.filter(status=filters["status"])
+        return page_response(requests, RequestCardSerializer, filters, request)
+
+
+class MyRequestCreateAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/create/  -> new DRAFT request (add services next)."""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = RequestInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        event_request = EventRequest.objects.create(customer=request.user, **serializer.validated_data)
+        services.add_history(event_request, user=request.user, note="Request created.")
+        return detail_response(request, event_request.pk, status.HTTP_201_CREATED)
+
+
+class MyRequestDetailAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/detail/  {"id"}  -> items, estimated total, connected suppliers."""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return detail_response(request, serializer.validated_data["id"])
+
+
+class MyRequestUpdateAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/update/  {"id", ...changed fields}  (DRAFT only)"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        id_serializer = IdInputSerializer(data=request.data)
+        id_serializer.is_valid(raise_exception=True)
+        event_request = get_my_request(request, id_serializer.validated_data["id"])
+        services.require_draft(event_request)
+
+        serializer = RequestInputSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        changes = serializer.validated_data
+        for field, value in changes.items():
+            setattr(event_request, field, value)
+        if changes:
+            event_request.save(update_fields=[*changes, "updated_at"])
+        return detail_response(request, event_request.pk)
+
+
+class MyRequestDeleteAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/delete/  {"id"}  (DRAFT only; submitted ones are cancelled instead)"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        event_request = get_my_request(request, serializer.validated_data["id"])
+        services.require_draft(event_request)
+        event_request.delete()
+        return Response({"message": "Request deleted."})
+
+
+class MyItemAddAPIView(APIView):
+    """
+    #C  POST /api/v1/customer/requests/items/add/
+        {"request_id", "category_id", "preferred_listing_id"?, "quantity"?, "notes"?}
+    """
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = ItemAddInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        event_request = get_my_request(request, data["request_id"])
+        services.require_draft(event_request)
+        if event_request.items.count() >= 30:
+            return Response(
+                {"message": "A request can have at most 30 services.", "errors": {}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        listing = services.check_preferred_listing(data.get("preferred_listing_id"), data["category_id"])
+
+        EventRequestItem.objects.create(
+            request=event_request,
+            category_id=data["category_id"],
+            preferred_listing=listing,
+            quantity=data["quantity"],
+            notes=data["notes"],
+        )
+        return detail_response(request, event_request.pk, status.HTTP_201_CREATED)
+
+
+class MyItemUpdateAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/items/update/  {"id": <item id>, "quantity"?, "notes"?, "preferred_listing_id"?}"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = ItemUpdateInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        item = get_my_item(request, data["id"])
+        services.require_draft(item.request)
+
+        if "preferred_listing_id" in data:
+            item.preferred_listing = services.check_preferred_listing(data["preferred_listing_id"], item.category_id)
+        if "quantity" in data:
+            item.quantity = data["quantity"]
+        if "notes" in data:
+            item.notes = data["notes"]
+        item.save()
+        return detail_response(request, item.request_id)
+
+
+class MyItemRemoveAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/items/remove/  {"id": <item id>}"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        item = get_my_item(request, serializer.validated_data["id"])
+        services.require_draft(item.request)
+        request_id = item.request_id
+        item.delete()
+        return detail_response(request, request_id)
+
+
+class MyRequestSubmitAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/submit/  {"id"}  DRAFT -> SUBMITTED (date in future, 1+ service)"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        event_request = get_my_request(request, serializer.validated_data["id"])
+        services.submit_request(event_request, request.user)
+        return detail_response(request, event_request.pk)
+
+
+class MyRequestCancelAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/cancel/  {"id", "reason"}"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = ReasonInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        event_request = get_my_request(request, serializer.validated_data["id"])
+        services.change_status(
+            event_request, EventRequest.Status.CANCELLED, user=request.user,
+            note=serializer.validated_data["reason"],
+        )
+        return detail_response(request, event_request.pk)
+
+
+class MyRequestConfirmAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/confirm/  {"id"}  SUPPLIERS_CONTACTED -> CONFIRMED (after a connection)"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        event_request = get_my_request(request, serializer.validated_data["id"])
+        services.customer_confirm(event_request, request.user)
+        return detail_response(request, event_request.pk)
+
+
+class MyRequestTimelineAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/timeline/  {"id"}  -> status history, oldest first."""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        event_request = get_my_request(request, serializer.validated_data["id"])
+        return Response(HistorySerializer(event_request.history.all(), many=True).data)
+
+
+# ===========================================================================
+# Admin: request inbox and work  (#A)
+# ===========================================================================
+
+def admin_detail_response(request, event_request_id, status_code=status.HTTP_200_OK):
+    event_request = get_object_or_404(admin_request_queryset(), pk=event_request_id)
+    return Response(AdminRequestDetailSerializer(event_request, context={"request": request}).data, status=status_code)
+
+
+class AdminRequestSearchAPIView(APIView):
+    """#A  POST /api/v1/admin/requests/search/  -> request inbox with filters + paging."""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = AdminRequestSearchInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        filters = serializer.validated_data
+
+        # Drafts belong to the customer until they are submitted.
+        requests = (
+            EventRequest.objects.exclude(status=EventRequest.Status.DRAFT)
+            .select_related("event_type", "city", "customer", "assigned_to")
+            .prefetch_related("items")
+            .order_by("-submitted_at", "-id")
+        )
+        if filters.get("status"):
+            requests = requests.filter(status=filters["status"])
+        if filters.get("city_id"):
+            requests = requests.filter(city_id=filters["city_id"])
+        if filters.get("event_type_id"):
+            requests = requests.filter(event_type_id=filters["event_type_id"])
+        if filters.get("date_from"):
+            requests = requests.filter(event_date__gte=filters["date_from"])
+        if filters.get("date_to"):
+            requests = requests.filter(event_date__lte=filters["date_to"])
+        if filters.get("assigned_to_id"):
+            requests = requests.filter(assigned_to_id=filters["assigned_to_id"])
+        if filters.get("unassigned"):
+            requests = requests.filter(assigned_to__isnull=True)
+        if filters.get("search"):
+            text = filters["search"].strip().lstrip("#")
+            query = Q(customer__email__icontains=text) | Q(customer__phone__icontains=text) | Q(
+                customer__customer_profile__full_name__icontains=text
+            )
+            if text.isdigit():
+                query |= Q(pk=int(text))
+            requests = requests.filter(query)
+
+        return page_response(requests, AdminRequestCardSerializer, filters, request)
+
+
+class AdminRequestCountsAPIView(APIView):
+    """#A  GET /api/v1/admin/requests/counts/  -> number of requests per status (dashboard)."""
+
+    permission_classes = [IsAdmin]
+
+    def get(self, request):
+        rows = EventRequest.objects.values("status").annotate(total=Count("id"))
+        counts = {choice: 0 for choice in EventRequest.Status.values}
+        for row in rows:
+            counts[row["status"]] = row["total"]
+        counts.pop(EventRequest.Status.DRAFT, None)
+        return Response(counts)
+
+
+class AdminRequestDetailAPIView(APIView):
+    """#A  POST /api/v1/admin/requests/detail/  {"id"}  -> everything: customer, items, leads, notes, history."""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return admin_detail_response(request, serializer.validated_data["id"])
+
+
+class AdminRequestAssignAPIView(APIView):
+    """#A  POST /api/v1/admin/requests/assign/  {"id", "admin_id"}  (admin_id null = unassign)"""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = AssignInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        event_request = get_object_or_404(EventRequest, pk=data["id"])
+        admin_user = None
+        if data["admin_id"] is not None:
+            admin_user = get_object_or_404(User, pk=data["admin_id"], role=User.Role.ADMIN, is_active=True)
+
+        before = {"assigned_to_id": event_request.assigned_to_id}
+        event_request.assigned_to = admin_user
+        event_request.save(update_fields=["assigned_to", "updated_at"])
+        log_action(
+            request, action="request.assign", target=event_request,
+            before=before, after={"assigned_to_id": event_request.assigned_to_id},
+        )
+        return admin_detail_response(request, event_request.pk)
+
+
+class AdminRequestNoteAddAPIView(APIView):
+    """#A  POST /api/v1/admin/requests/notes/add/  {"id", "text"}  (internal, customers never see it)"""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = NoteInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        event_request = get_object_or_404(EventRequest, pk=serializer.validated_data["id"])
+        RequestNote.objects.create(request=event_request, author=request.user, text=serializer.validated_data["text"])
+        return admin_detail_response(request, event_request.pk, status.HTTP_201_CREATED)
+
+
+class AdminRequestChangeStatusAPIView(APIView):
+    """
+    #A  POST /api/v1/admin/requests/change-status/  {"id", "status", "note"?}
+    Allowed moves: SUBMITTED -> UNDER_REVIEW -> SUPPLIERS_CONTACTED -> CONFIRMED -> COMPLETED,
+    and CANCELLED from any open status (note = reason).
+    """
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = ChangeStatusInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        event_request = get_object_or_404(EventRequest, pk=data["id"])
+        if event_request.status == EventRequest.Status.DRAFT:
+            return Response(
+                {"message": "The customer has not submitted this request yet.", "errors": {}},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if data["status"] == EventRequest.Status.CANCELLED and not data["note"]:
+            return Response(
+                {"message": "Give a reason (note) when cancelling.", "errors": {"note": ["Required when cancelling."]}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        before = {"status": event_request.status}
+        services.change_status(event_request, data["status"], user=request.user, note=data["note"])
+        log_action(
+            request, action="request.status", target=event_request,
+            before=before, after={"status": event_request.status}, reason=data["note"],
+        )
+        return admin_detail_response(request, event_request.pk)
+
+
+class AdminRequestUpdateAPIView(APIView):
+    """#A  POST /api/v1/admin/requests/update/  {"id", "event_date"?, "venue"?, "guest_count"?, "note"}  (reschedule)"""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = AdminRequestUpdateInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+
+        event_request = get_object_or_404(EventRequest, pk=data.pop("id"))
+        note = data.pop("note")
+        if event_request.status in (EventRequest.Status.COMPLETED, EventRequest.Status.CANCELLED):
+            return Response(
+                {"message": f"A {event_request.status} request cannot be changed.", "errors": {}},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        before = {field: str(getattr(event_request, field)) for field in data}
+        for field, value in data.items():
+            setattr(event_request, field, value)
+        if data:
+            event_request.save(update_fields=[*data, "updated_at"])
+        services.add_history(event_request, user=request.user, note=note)
+        log_action(
+            request, action="request.update", target=event_request,
+            before=before, after={field: str(value) for field, value in data.items()}, reason=note,
+        )
+        return admin_detail_response(request, event_request.pk)
+
+
+class AdminSuggestSuppliersAPIView(APIView):
+    """
+    #A  POST /api/v1/admin/requests/suggest-suppliers/  {"item_id"}
+    Live listings in the item's category that serve the request's city, cheapest first.
+    """
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = ItemIdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        item = get_object_or_404(EventRequestItem.objects.select_related("request"), pk=serializer.validated_data["item_id"])
+
+        sent_supplier_ids = set(item.leads.values_list("supplier_id", flat=True))
+        context = {"request": request, "sent_supplier_ids": sent_supplier_ids, "budget": item.request.budget}
+        return Response(SuggestionSerializer(services.suggest_listings(item), many=True, context=context).data)
+
+
+class AdminSendLeadsAPIView(APIView):
+    """
+    #A  POST /api/v1/admin/requests/send-to-suppliers/  {"item_id", "listing_ids": [..], "message"?}
+    One lead per supplier. Suppliers that already got this item are skipped.
+    """
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = SendLeadsInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        item = get_object_or_404(EventRequestItem.objects.select_related("request"), pk=data["item_id"])
+        created, skipped = services.send_leads(
+            item, listing_ids=data["listing_ids"], admin_user=request.user, message=data["message"]
+        )
+        log_action(
+            request, action="request.send_leads", target=item.request,
+            after={"item_id": item.pk, "lead_ids": [lead.pk for lead in created], "skipped_listing_ids": skipped},
+        )
+        response = admin_detail_response(request, item.request_id, status.HTTP_201_CREATED)
+        response.data["created_lead_ids"] = [lead.pk for lead in created]
+        response.data["skipped_listing_ids"] = skipped
+        return response
+
+
+class AdminConnectAPIView(APIView):
+    """
+    #A  POST /api/v1/admin/requests/connect/  {"lead_id", "agreed_price"?, "platform_fee"?}
+    Lead must be ACCEPTED or QUOTED. After this, customer and supplier see each other's contact.
+    """
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = ConnectInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        lead = get_object_or_404(
+            Lead.objects.select_related("supplier", "request_item__request", "request_item__category"),
+            pk=data["lead_id"],
+        )
+        connection = services.connect(
+            lead, admin_user=request.user,
+            agreed_price=data.get("agreed_price"), platform_fee=data.get("platform_fee"),
+        )
+        log_action(
+            request, action="request.connect", target=connection.request,
+            after={"connection_id": connection.pk, "lead_id": lead.pk, "supplier_id": lead.supplier_id},
+        )
+        return admin_detail_response(request, connection.request_id, status.HTTP_201_CREATED)
+
+
+# ===========================================================================
+# Supplier: leads  (#S)
+# ===========================================================================
+
+def get_my_lead(request, lead_id):
+    return get_object_or_404(lead_queryset(), pk=lead_id, supplier__user=request.user)
+
+
+def lead_response(request, lead_id):
+    lead = get_my_lead(request, lead_id)
+    return Response(SupplierLeadDetailSerializer(lead, context={"request": request}).data)
+
+
+class MyLeadSearchAPIView(APIView):
+    """#S  POST /api/v1/supplier/leads/search/  {"status"?, "page", "page_size"}"""
+
+    permission_classes = [IsSupplier]
+
+    def post(self, request):
+        serializer = SupplierLeadSearchInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        filters = serializer.validated_data
+
+        leads = lead_queryset().filter(supplier__user=request.user)
+        if filters.get("status"):
+            leads = leads.filter(status=filters["status"])
+        return page_response(leads, SupplierLeadCardSerializer, filters, request)
+
+
+class MyLeadDetailAPIView(APIView):
+    """#S  POST /api/v1/supplier/leads/detail/  {"id"}  -> marks SENT as VIEWED. Customer contact only after connect."""
+
+    permission_classes = [IsSupplier]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lead = get_my_lead(request, serializer.validated_data["id"])
+        services.mark_viewed(lead)
+        return lead_response(request, lead.pk)
+
+
+class MyLeadAcceptAPIView(APIView):
+    """#S  POST /api/v1/supplier/leads/accept/  {"id", "message"?}"""
+
+    permission_classes = [IsSupplier]
+
+    def post(self, request):
+        serializer = AcceptInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lead = get_my_lead(request, serializer.validated_data["id"])
+        services.answer_lead(lead, new_status=Lead.Status.ACCEPTED, message=serializer.validated_data["message"])
+        return lead_response(request, lead.pk)
+
+
+class MyLeadDeclineAPIView(APIView):
+    """#S  POST /api/v1/supplier/leads/decline/  {"id", "reason"}"""
+
+    permission_classes = [IsSupplier]
+
+    def post(self, request):
+        serializer = ReasonInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lead = get_my_lead(request, serializer.validated_data["id"])
+        services.answer_lead(lead, new_status=Lead.Status.DECLINED, decline_reason=serializer.validated_data["reason"])
+        return lead_response(request, lead.pk)
+
+
+class MyLeadQuoteAPIView(APIView):
+    """#S  POST /api/v1/supplier/leads/quote/  {"id", "quoted_price", "message"?}"""
+
+    permission_classes = [IsSupplier]
+
+    def post(self, request):
+        serializer = QuoteInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        lead = get_my_lead(request, data["id"])
+        services.answer_lead(
+            lead, new_status=Lead.Status.QUOTED, message=data["message"], quoted_price=data["quoted_price"]
+        )
+        return lead_response(request, lead.pk)
+
+
+class MyLeadMarkDoneAPIView(APIView):
+    """#S  POST /api/v1/supplier/leads/mark-done/  {"id"}  -> after the event (request CONFIRMED)."""
+
+    permission_classes = [IsSupplier]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lead = get_my_lead(request, serializer.validated_data["id"])
+        connection = Connection.objects.select_related("request").filter(lead=lead).first()
+        if connection is None:
+            return Response(
+                {"message": "You are not connected with this customer yet.", "errors": {}},
+                status=status.HTTP_409_CONFLICT,
+            )
+        services.mark_job_done(connection)
+        return lead_response(request, lead.pk)
+
+

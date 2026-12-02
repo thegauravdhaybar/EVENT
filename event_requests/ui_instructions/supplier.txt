@@ -1,0 +1,43 @@
+LEADS - SUPPLIER APP (#S)
+=========================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (supplier account)
+Ids are never in the URL: send {"id": ...} in the JSON body.
+Errors: {"message": "...", "errors": {"field": ["..."]}}
+
+PURPOSE
+  A lead = our team asking you for one service of a customer's event
+  (e.g. Photography for a Marriage in Pune on 14 Feb). Answer it by
+  accepting, quoting a price or declining. If our team connects you, you get
+  the customer's phone and email.
+
+LEAD STATUS
+  SENT -> VIEWED (when you open it) -> ACCEPTED / QUOTED / DECLINED
+  EXPIRED   not answered in time (default 48 hours, see expires_at)
+  CANCELLED the customer or our team cancelled the event
+
+1. LEADS SCREEN
+   POST /supplier/leads/search/  {"status" (optional), "page": 1, "page_size": 20}
+   -> {"count", ..., "results": [{"id", "status", "category", "event_type", "event_date", "city",
+       "listing_title", "expires_at", "is_expired", "created_at"}]}
+   Show a countdown from expires_at on SENT / VIEWED leads.
+
+2. LEAD PAGE
+   POST /supplier/leads/detail/  {"id"}   (opening it marks SENT as VIEWED)
+   -> card fields + {"request_id", "venue", "guest_count", "request_status", "quantity",
+      "item_notes", "admin_message", "supplier_message", "quoted_price", "decline_reason",
+      "connection": null  or  {"id", "connected_at", "agreed_price", "job_done_at",
+                               "customer": {"full_name", "email", "phone"}}}
+   The customer's contact is shown ONLY after our team connects you.
+
+3. ANSWER  (only SENT / VIEWED leads that are not expired)
+   POST /supplier/leads/accept/   {"id", "message"}
+   POST /supplier/leads/quote/    {"id", "quoted_price"* ("22000.00"), "message"}
+   POST /supplier/leads/decline/  {"id", "reason"*}
+   Accept and quote need a running subscription (400 "Your subscription has ended...").
+   Decline always works.
+
+4. AFTER THE EVENT
+   POST /supplier/leads/mark-done/  {"id"}
+   Only when connected (else 409) and the customer has CONFIRMED (else 400).

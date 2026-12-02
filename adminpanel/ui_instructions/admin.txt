@@ -25,7 +25,8 @@ AUDIT LOG SCREEN ("Activity")
     city.create / update / delete,
     plan.create / update / delete,
     subscription.activate / extend / cancel,
-    listing.approve / reject
+    listing.approve / reject,
+    request.assign / status / update / send_leads / connect
 
   Tip: on a supplier detail page show its history with
        {"target_type": "SupplierProfile", "target_id": "<supplier id>"}

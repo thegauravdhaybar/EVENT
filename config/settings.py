@@ -57,6 +57,7 @@ INSTALLED_APPS = [
     "adminpanel",
     "subscriptions",
     "listings",
+    "event_requests",
 ]
 
 MIDDLEWARE = [
@@ -318,6 +319,9 @@ LISTING_IMAGE_MAX_MB = env_int("LISTING_IMAGE_MAX_MB", 5)
 LISTING_VIDEO_MAX_MB = env_int("LISTING_VIDEO_MAX_MB", 50)
 LISTING_MAX_IMAGES = env_int("LISTING_MAX_IMAGES", 10)
 LISTING_MAX_VIDEOS = env_int("LISTING_MAX_VIDEOS", 2)
+
+# Hours a supplier has to answer a lead before it expires.
+LEAD_EXPIRY_HOURS = env_int("LEAD_EXPIRY_HOURS", 48)
 
 # Django refuses request bodies bigger than this (bytes). Keep it a bit above
 # the biggest file the API accepts through the server.
