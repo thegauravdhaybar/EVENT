@@ -24,3 +24,28 @@ class AuditLogSearchInputSerializer(serializers.Serializer):
     date_to = serializers.DateField(required=False)
     page = serializers.IntegerField(required=False, min_value=1, default=1)
     page_size = serializers.IntegerField(required=False, min_value=1, max_value=100, default=20)
+
+
+class DateRangeInputSerializer(serializers.Serializer):
+    date_from = serializers.DateField(required=False)
+    date_to = serializers.DateField(required=False)
+
+    def validate(self, data):
+        if data.get("date_from") and data.get("date_to") and data["date_from"] > data["date_to"]:
+            raise serializers.ValidationError({"date_to": ["Must be on or after date_from."]})
+        return data
+
+
+class RevenueReportInputSerializer(DateRangeInputSerializer):
+    group_by = serializers.ChoiceField(choices=("day", "month"), required=False, default="month")
+
+
+class SupplierReportInputSerializer(DateRangeInputSerializer):
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=200, default=50)
+
+
+class ExportInputSerializer(DateRangeInputSerializer):
+    """Filters for CSV exports. Which ones are used depends on the export (see ui_instructions)."""
+
+    status = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    role = serializers.ChoiceField(choices=("CUSTOMER", "SUPPLIER", "ADMIN"), required=False)

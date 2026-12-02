@@ -27,9 +27,51 @@ AUDIT LOG SCREEN ("Activity")
     subscription.activate / extend / cancel,
     listing.approve / reject,
     request.assign / status / update / send_leads / connect,
-    notification.broadcast
+    notification.broadcast, export.csv
 
   Tip: on a supplier detail page show its history with
        {"target_type": "SupplierProfile", "target_id": "<supplier id>"}
 
-Dashboard and reports are added to this app in batch 5.
+
+
+
+DASHBOARD (home screen of the admin panel)
+  GET /admin/dashboard/
+  -> {"to_do": {"suppliers_to_review", "listings_to_review", "new_requests", "unassigned_requests"},
+      "users": {"customers", "suppliers", "new_this_month"},
+      "suppliers": {"PENDING", "APPROVED", "REJECTED", "BLOCKED"},
+      "listings": {"live", "pending_approval"},
+      "subscriptions": {"running", "ending_in_7_days"},
+      "requests": {"SUBMITTED", "UNDER_REVIEW", "SUPPLIERS_CONTACTED", "CONFIRMED", "COMPLETED",
+                   "CANCELLED", "open"},
+      "leads": {"waiting_for_supplier", "connections_this_month"},
+      "revenue": {"today", "this_month", "total_online", "total_manual"}}   (amounts are strings "1299.00")
+  Show "to_do" as cards that open the matching list (supplier queue, listing queue, request inbox).
+
+REPORTS  (dates "YYYY-MM-DD", India time, both optional)
+  POST /admin/reports/revenue/    {"date_from", "date_to", "group_by": "day" | "month"}
+  -> {"total", "total_online", "total_manual", "count",
+      "rows": [{"period": "2026-12" or "2026-12-02", "online", "manual", "total", "count"}],
+      "by_plan": [{"plan_name", "amount", "count"}]}
+     online = Razorpay, manual = plans you activated by hand. Draw rows as a bar chart.
+
+  POST /admin/reports/requests/   {"date_from", "date_to"}   (by submit date)
+  -> {"total", "by_status": {...}, "by_city": [{"city__name", "total"}],
+      "by_event_type": [{"event_type__name", "total"}], "by_category": [{"category__name", "total"}],
+      "connected_requests", "connection_rate_percent", "avg_first_response_hours",
+      "leads": {"SENT", "VIEWED", "ACCEPTED", "DECLINED", "QUOTED", "EXPIRED", "CANCELLED",
+                "sent", "answer_rate_percent"}}
+
+  POST /admin/reports/suppliers/  {"date_from", "date_to", "limit": 50}
+  -> {"results": [{"supplier_id", "business_name", "city", "leads_received", "leads_answered",
+                   "leads_won", "answer_rate_percent", "connections", "jobs_done"}]}  best first
+
+CSV EXPORTS  (the answer is a file, not JSON)
+  POST /admin/exports/users/        {"role": "CUSTOMER|SUPPLIER|ADMIN", "date_from", "date_to"}
+  POST /admin/exports/suppliers/    {"status": "PENDING|APPROVED|REJECTED|BLOCKED", "date_from", "date_to"}
+  POST /admin/exports/payments/     {"status": "CREATED|PAID|FAILED|EXPIRED", "date_from", "date_to"}
+  POST /admin/exports/requests/     {"status", "date_from", "date_to"}   (submit date)
+  POST /admin/exports/audit-logs/   {"date_from", "date_to"}
+  Frontend: send with responseType "blob" and save it using the file name from the
+  Content-Disposition header (e.g. payments-20261202-1730.csv). Opens in Excel.
+  Limited to 10 per minute per admin; every export is written to the audit log (export.csv).

@@ -1,0 +1,98 @@
+# Full stack on one server:  MySQL + Redis + Django (gunicorn) + Celery worker + Celery beat + nginx
+#
+#   1. cp .env.example .env   and fill it in (DJANGO_DEBUG=false, a long DJANGO_SECRET_KEY,
+#      DB_PASSWORD, MYSQL_ROOT_PASSWORD, DJANGO_ALLOWED_HOSTS=your domain or server IP).
+#   2. docker compose up -d --build
+#   3. docker compose exec web python manage.py createsuperuser
+#      docker compose exec web python manage.py seed_catalog
+#      docker compose exec web python manage.py seed_plans
+#   4. Open http://<server>/api/v1/health/
+#
+# DB_HOST, REDIS_URL and DJANGO_NUM_PROXIES from .env are replaced below with
+# the values that work inside Docker.
+
+x-django: &django
+  build: .
+  image: event-backend:latest
+  env_file: .env
+  environment: &django-env
+    DB_HOST: db
+    DB_PORT: "3306"
+    REDIS_URL: redis://redis:6379/0
+    DJANGO_NUM_PROXIES: "1"
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  db:
+    image: mysql:8.4
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  web:
+    <<: *django
+    environment:
+      <<: *django-env
+      RUN_MIGRATIONS: "1"
+    volumes:
+      - static-files:/app/staticfiles
+      - media-files:/app/media
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  worker:
+    <<: *django
+    command: ["celery", "-A", "config", "worker", "-l", "info", "--concurrency", "2"]
+    volumes:
+      - media-files:/app/media
+
+  beat:
+    <<: *django
+    command: ["celery", "-A", "config", "beat", "-l", "info", "--schedule", "/tmp/celerybeat-schedule"]
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - static-files:/app/staticfiles:ro
+    depends_on:
+      - web
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  redis-data:
+  static-files:
+  media-files:

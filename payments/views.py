@@ -25,6 +25,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import SupplierProfile
+from adminpanel.reports import in_date_range
 from common.permissions import IsAdmin, IsSupplier
 from subscriptions.models import SubscriptionPlan
 
@@ -201,10 +202,7 @@ class AdminPaymentSearchAPIView(APIView):
             payments = payments.filter(supplier_id=filters["supplier_id"])
         if filters.get("plan_id"):
             payments = payments.filter(plan_id=filters["plan_id"])
-        if filters.get("date_from"):
-            payments = payments.filter(created_at__date__gte=filters["date_from"])
-        if filters.get("date_to"):
-            payments = payments.filter(created_at__date__lte=filters["date_to"])
+        payments = in_date_range(payments, "created_at", filters.get("date_from"), filters.get("date_to"))
         if filters.get("search"):
             text = filters["search"].strip()
             payments = payments.filter(

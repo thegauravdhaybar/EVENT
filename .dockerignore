@@ -1,0 +1,13 @@
+.git
+.env
+venv
+.venv
+env
+__pycache__
+*.pyc
+media
+staticfiles
+*.log
+*.sqlite3
+.idea
+.vscode

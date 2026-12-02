@@ -21,6 +21,15 @@ urlpatterns = [
     path("api/v1/", include("notifications.urls")),
 ]
 
+# Swagger UI and the OpenAPI file (API_DOCS_ENABLED, on by default with DEBUG).
+if settings.API_DOCS_ENABLED:
+    from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+
+    urlpatterns += [
+        path("api/schema/", SpectacularAPIView.as_view(), name="api-schema"),
+        path("api/docs/", SpectacularSwaggerView.as_view(url_name="api-schema"), name="api-docs"),
+    ]
+
 # Local files (only when S3 is not set up and DEBUG is on, i.e. on your laptop).
 if settings.DEBUG and not settings.AWS_S3_BUCKET:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

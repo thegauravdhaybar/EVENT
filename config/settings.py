@@ -17,8 +17,8 @@ load_dotenv(BASE_DIR / ".env")
 
 def env_bool(name, default=False):
     """Read "true"/"false" style environment variables."""
-    value = os.getenv(name)
-    if value is None:
+    value = os.getenv(name, "").strip()
+    if not value:
         return default
     return value.strip().lower() in ("1", "true", "yes", "on")
 
@@ -39,6 +39,15 @@ def env_list(name, default=""):
 
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 DEBUG = env_bool("DJANGO_DEBUG", False)
+
+# Refuse to start in production with the example key or a short one.
+if not DEBUG and (len(SECRET_KEY) < 50 or SECRET_KEY.startswith(("change-me", "django-insecure-"))):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY is too weak for DJANGO_DEBUG=false. Generate one with: "
+        'python -c "import secrets; print(secrets.token_urlsafe(50))"'
+    )
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 
 # The Django admin website is NOT used. The admin panel is a separate frontend
@@ -51,6 +60,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
+    "drf_spectacular",
     # Project apps
     "accounts",
     "events",
@@ -172,6 +182,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # ---------------------------------------------------------------------------
 
 REST_FRAMEWORK = {
+    "DEFAULT_SCHEMA_CLASS": "config.schema.ProjectAutoSchema",
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ],
@@ -204,6 +215,7 @@ REST_FRAMEWORK = {
         "auth_otp": os.getenv("THROTTLE_OTP", "5/minute"),
         "auth_password": os.getenv("THROTTLE_PASSWORD", "5/minute"),
         "payments": os.getenv("THROTTLE_PAYMENTS", "20/minute"),
+        "exports": os.getenv("THROTTLE_EXPORTS", "10/minute"),
     },
     "NUM_PROXIES": env_int("DJANGO_NUM_PROXIES", 0),
 }
@@ -333,6 +345,40 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = DATA_UPLOAD_MAX_MEMORY_SIZE
 
 
 # ---------------------------------------------------------------------------
+# API docs (Swagger UI at /api/docs/, OpenAPI file at /api/schema/)
+# On by default only when DEBUG is on. In production keep it off, or turn it
+# on for staging only.
+# ---------------------------------------------------------------------------
+
+API_DOCS_ENABLED = env_bool("API_DOCS_ENABLED", DEBUG)
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "EVENT API",
+    "DESCRIPTION": (
+        "Event marketplace backend. #A = admin panel, #S = supplier app, #C = customer app. "
+        "Ids are never in URLs: send them in the JSON body. Log in with POST /api/v1/auth/login/, "
+        "then press Authorize and paste the access token."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SCHEMA_PATH_PREFIX": "/api/v1",
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
+    "SERVE_AUTHENTICATION": [],
+    "SORT_OPERATIONS": False,
+    # Several models have a "status" field; give each list its own name in the docs.
+    "ENUM_NAME_OVERRIDES": {
+        "EventRequestStatusEnum": "event_requests.models.EventRequest.Status",
+        "LeadStatusEnum": "event_requests.models.Lead.Status",
+        "PaymentStatusEnum": "payments.models.PaymentOrder.Status",
+        "ListingStatusEnum": "listings.models.Listing.Status",
+        "SupplierStatusEnum": "accounts.models.SupplierProfile.ApprovalStatus",
+        "SubscriptionStatusEnum": "subscriptions.models.SupplierSubscription.Status",
+    },
+}
+
+
+# ---------------------------------------------------------------------------
 # Background jobs (Celery)
 #
 # REDIS_URL set   -> tasks go to Redis; run a worker and beat (see BATCH_4_NOTES.md).
@@ -413,6 +459,11 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", True)
     SECURE_HSTS_SECONDS = env_int("DJANGO_HSTS_SECONDS", 3600)
     SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_HSTS_INCLUDE_SUBDOMAINS", False)
+    SECURE_HSTS_PRELOAD = env_bool("DJANGO_HSTS_PRELOAD", False)
+
+# This API uses only JWT in the Authorization header (no cookies, no sessions),
+# so CSRF protection does not apply. HSTS subdomains / preload are opt-in above.
+SILENCED_SYSTEM_CHECKS = ["security.W003", "security.W005", "security.W021"]
 
 
 # ---------------------------------------------------------------------------
