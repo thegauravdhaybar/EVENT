@@ -1,0 +1,59 @@
+ACCOUNTS - SUPPLIER APP (#S)
+============================
+
+Base URL: https://<your-domain>/api/v1
+Send JSON with header:  Content-Type: application/json
+After login send:        Authorization: Bearer <access token>
+Errors: {"message": "...", "errors": {"field": ["..."]}}
+Ids are never in the URL: send {"id": 12} in the body.
+Files come as a path + a temporary link: "photo"/"photo_url", "file"/"file_url".
+The link works ~5 minutes; never save it, call the API again for a fresh one.
+
+
+SCREEN FLOW
+-----------
+Register -> Login -> Create business profile -> Upload KYC -> "Waiting for approval"
+-> (admin approves) -> Supplier home (subscriptions and listings come in batch 2)
+
+
+1. REGISTER
+   POST /auth/register/supplier/
+   Body: {"email", "password", "phone"(optional), "full_name"(optional)}
+   201:  user with "role": "SUPPLIER". Then call LOGIN.
+
+2. LOGIN / REFRESH / LOGOUT / VERIFY EMAIL / CHANGE & FORGOT PASSWORD
+   Same as the customer app (see customer.txt sections 2, 3, 4, 7, 8, 9).
+   If user.role is not "SUPPLIER", show "Please use the customer app".
+
+3. BUSINESS PROFILE (required before anything else)
+   GET  /supplier/profile/
+        404 -> show "Create business profile" form.
+        200 -> {"id", "email", "phone", "photo", "photo_url", "business_name", "owner_name", "city", "address",
+                "about", "approval_status", "status_reason", "created_at", "updated_at"}
+   POST /supplier/profile/
+        Body: {"business_name"*, "city"*, "owner_name", "address", "about"}  (* required)
+        201 -> profile with approval_status "PENDING".  409 -> already created.
+   PATCH /supplier/profile/   Body: any of the fields above.
+        If the profile was REJECTED, editing it sends it back to PENDING for review.
+
+   Show a banner based on approval_status:
+     PENDING  -> "Your profile is under review."
+     APPROVED -> normal home screen.
+     REJECTED -> "Rejected: <status_reason>. Please fix and save your profile."
+     BLOCKED  -> "Your account is blocked: <status_reason>. Contact support."
+
+4. KYC DOCUMENTS
+   GET  /supplier/kyc-documents/
+        -> [{"id", "document_type", "original_name", "content_type", "size_bytes",
+             "file": "kyc/supplier3/id_proof_3f2a9c1d.pdf", "file_url": "https://...", "created_at"}]
+   POST /supplier/kyc-documents/upload/    (multipart/form-data, NOT JSON)
+        Fields: document_type = ID_PROOF | BUSINESS_PROOF | ADDRESS_PROOF | OTHER
+                file          = PDF, JPG or PNG, max 5 MB
+        201 -> the document.  400 -> wrong type / too big / too many files.
+   POST /supplier/kyc-documents/delete/    Body: {"id": 5}
+        200 -> removed.  409 -> not allowed after approval.  404 -> not your document.
+
+5. MY ACCOUNT AND PHOTO
+   GET / PATCH /auth/me/            (first_name, last_name, phone)
+   POST /auth/me/photo/upload/      multipart "file" (JPG, PNG, WEBP, max 2 MB) -> saved as profile/user<id>.<ext>
+   POST /auth/me/photo/delete/      Body: {}

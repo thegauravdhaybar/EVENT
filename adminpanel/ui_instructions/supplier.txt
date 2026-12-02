@@ -1,0 +1,4 @@
+ADMIN PANEL APP - SUPPLIER APP (#S)
+===================================
+
+No supplier APIs in this app. It is used only by the admin panel.

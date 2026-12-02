@@ -1,0 +1,83 @@
+ACCOUNTS - CUSTOMER APP (#C)
+============================
+
+Base URL: https://<your-domain>/api/v1
+Send JSON with header:  Content-Type: application/json
+After login send:        Authorization: Bearer <access token>
+
+Ids are never in the URL. APIs that work on one record take {"id": 12} in the body.
+
+Files: responses give two values, e.g.
+    "photo":     "profile/user12.jpg"   -> stored path (add your own S3/CDN prefix if you use one)
+    "photo_url": "https://...."         -> temporary link, works ~5 minutes. Use it directly in
+                                           <img>, do not save it; call the API again for a fresh one.
+    Both are null when there is no file.
+
+Every error looks like:
+    {"message": "Text to show the user", "errors": {"field": ["what is wrong"]}}
+Show "message" in a toast. Show errors[field][0] under the matching input.
+
+
+SCREEN FLOW
+-----------
+Splash -> (has refresh token?) -> Refresh -> Home
+                              \-> Login / Register
+
+
+1. REGISTER
+   POST /auth/register/customer/
+   Body: {"email": "ravi@gmail.com", "password": "...", "phone": "+919876543210", "full_name": "Ravi Patil"}
+         phone and full_name are optional.
+   201:  {"id", "email", "phone", "first_name", "last_name", "role": "CUSTOMER", "is_verified": false,
+          "photo": null, "photo_url": null, "date_joined"}
+   Next: call LOGIN with the same email/password.
+
+2. LOGIN
+   POST /auth/login/
+   Body: {"email": "...", "password": "..."}
+   200:  {"access": "...", "refresh": "...", "user": {...}}
+   401:  wrong email/password or blocked account.
+   Save BOTH tokens securely (Keychain / EncryptedSharedPreferences).
+   If user.role is not "CUSTOMER", show "Please use the supplier app".
+
+3. KEEP LOGGED IN (access token lasts ~15 minutes)
+   POST /auth/token/refresh/
+   Body: {"refresh": "<saved refresh>"}
+   200:  {"access": "...", "refresh": "..."}  -> REPLACE both saved tokens (old refresh stops working)
+   401:  send the user to Login.
+   Tip: when any API returns 401, call refresh once, then retry the request.
+
+4. VERIFY EMAIL (show a banner while user.is_verified is false)
+   POST /auth/otp/send/          Body: {}            -> code is emailed (wait 60s before "Resend")
+   POST /auth/otp/verify/        Body: {"otp": "123456"}
+   200:  {"message": "Account verified.", "user": {...}}
+
+5. MY ACCOUNT
+   GET   /auth/me/                                     -> account details
+   PATCH /auth/me/   Body: {"first_name", "last_name", "phone"}  (send only what changed)
+
+   PROFILE PHOTO
+   POST  /auth/me/photo/upload/  multipart/form-data, field "file" (JPG, PNG or WEBP, max 2 MB)
+         200 -> my account with "photo" and "photo_url". A new photo replaces the old one.
+   POST  /auth/me/photo/delete/  Body: {}  -> photo and photo_url become null.
+
+6. MY PROFILE (event planning details)
+   GET   /customer/profile/      -> {"id", "email", "phone", "photo", "photo_url", "full_name", "city",
+                                     "address", "updated_at"}
+   PATCH /customer/profile/      Body: {"full_name", "city", "address"} (any of them)
+   Tip: use GET /catalog/cities/ for the city picker.
+
+7. CHANGE PASSWORD (settings screen)
+   POST /auth/password/change/   Body: {"old_password", "new_password"}
+   200: all sessions are logged out -> clear tokens and go to Login.
+
+8. FORGOT PASSWORD (from Login screen, no token needed)
+   Step 1: POST /auth/password/forgot/   Body: {"email"}
+           Always 200 (even for unknown emails). Go to "Enter code" screen.
+   Step 2: POST /auth/password/reset/    Body: {"email", "otp", "new_password"}
+           200 -> go to Login.
+
+9. LOGOUT
+   POST /auth/logout/   Body: {"refresh": "<saved refresh>"}  -> then delete saved tokens.
+
+Rate limits: too many tries returns 429. Show "Please wait and try again".

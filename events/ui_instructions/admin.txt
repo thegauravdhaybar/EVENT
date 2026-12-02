@@ -1,0 +1,33 @@
+CATALOG (events app) - ADMIN PANEL (#A)
+=======================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <admin access token>
+Ids are never in the URL: send {"id": ...} in the JSON body.
+
+Three master-data screens with the same 5 APIs: Categories, Event types, Cities.
+Admin lists show active AND inactive items. Every change is saved in the audit log.
+
+CATEGORIES
+  GET  /admin/catalog/categories/          -> [{"id", "name", "description", "icon", "sort_order",
+                                                "is_active", "created_at", "updated_at"}]
+  POST /admin/catalog/categories/create/   Body: {"name"*, "description", "icon", "sort_order", "is_active"}
+  POST /admin/catalog/categories/detail/   Body: {"id": 4}
+  POST /admin/catalog/categories/update/   Body: {"id": 4, ...only the fields that changed}
+  POST /admin/catalog/categories/delete/   Body: {"id": 4}
+       409 if the item is already used -> set is_active=false instead.
+
+EVENT TYPES
+  Same 5 APIs under /admin/catalog/event-types/
+  Fields: {"name"*, "icon", "sort_order", "is_active"}
+
+CITIES
+  Same 5 APIs under /admin/catalog/cities/
+  Fields: {"name"*, "state"*, "is_active"}
+  The same city name is allowed in different states.
+
+Errors: duplicate name -> 400 with errors.name. Missing id -> 400 with errors.id.
+
+Tip: "Hide" button = update with {"id": 4, "is_active": false}. Prefer hiding over deleting.
+
+Starting data (run once on the server):  python manage.py seed_catalog

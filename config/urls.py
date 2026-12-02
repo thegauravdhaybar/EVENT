@@ -1,38 +1,21 @@
 """
-URL configuration for config project.
+Main URL file. Every app keeps its own urls.py; they are all under /api/v1/.
 
-The `urlpatterns` list routes URLs to views. For more information please see:
-    https://docs.djangoproject.com/en/6.1/topics/http/urls/
-Examples:
-Function views
-    1. Add an import:  from my_app import views
-    2. Add a URL to urlpatterns:  path('', views.home, name='home')
-Class-based views
-    1. Add an import:  from other_app.views import Home
-    2. Add a URL to urlpatterns:  path('', Home.as_view(), name='home')
-Including another URLconf
-    1. Import the include() function: from django.urls import include, path
-    2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
+Rule for every API: ids are never in the URL. Send them in the JSON body.
 """
-from django.contrib import admin
-from django.urls import path, include
-from rest_framework_simplejwt.views import TokenObtainPairView,TokenRefreshView
-from accounts.views import current_user
-from events.views import EventTypeListView
-from accounts.views import (
-    CustomerRegistrationView,
-    SupplierRegistrationView,
-    current_user,
-    create_supplier_profile,
-)
+from django.conf import settings
+from django.conf.urls.static import static
+from django.urls import include, path
+
+from config.views import HealthCheckAPIView
+
 urlpatterns = [
-    path('admin/', admin.site.urls),
-    path("api/auth/login/", TokenObtainPairView.as_view(), name="auth-login"),
-    path("api/auth/me/", current_user, name="auth-me"),
-    path("api/auth/refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
-    path("api/events/types/", EventTypeListView.as_view(), name="event-type-list"),
-    path("api/auth/register/customer/",CustomerRegistrationView.as_view(),name="customer-register",),
-    path("api/auth/register/supplier/",SupplierRegistrationView.as_view(),name="supplier-register",),
-    path("api/auth/supplier/profile/",create_supplier_profile,name="supplier-profile",),
-    
+    path("api/v1/health/", HealthCheckAPIView.as_view(), name="health"),
+    path("api/v1/", include("accounts.urls")),
+    path("api/v1/", include("events.urls")),
+    path("api/v1/", include("adminpanel.urls")),
 ]
+
+# Local files (only when S3 is not set up and DEBUG is on, i.e. on your laptop).
+if settings.DEBUG and not settings.AWS_S3_BUCKET:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

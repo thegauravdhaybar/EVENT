@@ -1,87 +1,704 @@
-from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.generics import CreateAPIView
+"""
+Accounts APIs.
+
+Who can call each API:
+    #A = admin   #S = supplier   #C = customer   (no tag = public)
+"""
+import math
+
+from django.contrib.auth import authenticate
+from django.contrib.auth.models import update_last_login
+from django.db import IntegrityError
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 
-from .models import SupplierProfile, User
+from adminpanel.services import log_action
+from common.permissions import IsAdmin, IsCustomer, IsSupplier
+
+from . import services
+from .models import CustomerProfile, OTPChallenge, SupplierDocument, SupplierProfile, User
 from .serializers import (
-    CustomerRegistrationSerializer,
+    AdminSupplierDetailSerializer,
+    AdminSupplierListSerializer,
+    AdminSupplierSearchInputSerializer,
+    AdminUserSearchInputSerializer,
+    AdminUserSerializer,
+    ChangePasswordInputSerializer,
+    CustomerProfileInputSerializer,
+    CustomerProfileSerializer,
+    FileUploadInputSerializer,
+    ForgotPasswordInputSerializer,
+    IdInputSerializer,
+    LoginInputSerializer,
+    LogoutInputSerializer,
+    MeUpdateInputSerializer,
+    OptionalReasonInputSerializer,
+    OTPVerifyInputSerializer,
+    RefreshInputSerializer,
+    RegisterInputSerializer,
+    RequiredReasonInputSerializer,
+    ResetPasswordInputSerializer,
+    SupplierDocumentInputSerializer,
+    SupplierDocumentSerializer,
+    SupplierProfileInputSerializer,
     SupplierProfileSerializer,
-    SupplierRegistrationSerializer,
+    UserSerializer,
+    check_password_strength,
 )
 
 
-@api_view(["GET"])
-@permission_classes([IsAuthenticated])
-def current_user(request):
-    user = request.user
-    return Response({
-        "id": user.id,
-        "email": user.email,
-        "role": user.role,
-    })
+# ===========================================================================
+# Registration (public)
+# ===========================================================================
 
+class CustomerRegisterAPIView(APIView):
+    """#C  POST /api/v1/auth/register/customer/  -> create a customer account."""
 
-class CustomerRegistrationView(CreateAPIView):
-    serializer_class = CustomerRegistrationSerializer
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_scope = "auth_register"
+    role = User.Role.CUSTOMER
+
+    def post(self, request):
+        serializer = RegisterInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = services.register_user(role=self.role, **serializer.validated_data)
+        return Response(UserSerializer(user, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
-class SupplierRegistrationView(CustomerRegistrationView):
-    serializer_class = SupplierRegistrationSerializer
+class SupplierRegisterAPIView(CustomerRegisterAPIView):
+    """#S  POST /api/v1/auth/register/supplier/  -> create a supplier account."""
+
+    role = User.Role.SUPPLIER
 
 
-@api_view(["GET", "POST", "PATCH"])
-@permission_classes([IsAuthenticated])
-def create_supplier_profile(request):
-    if request.user.role != User.Role.SUPPLIER:
-        return Response(
-            {"detail": "Only suppliers can access this endpoint."},
-            status=status.HTTP_403_FORBIDDEN,
+# ===========================================================================
+# Login, refresh, logout  (#A #S #C - everyone)
+# ===========================================================================
+
+class LoginAPIView(APIView):
+    """#A #S #C  POST /api/v1/auth/login/  -> access + refresh tokens."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_login"
+
+    def post(self, request):
+        serializer = LoginInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = authenticate(
+            request,
+            email=serializer.validated_data["email"],
+            password=serializer.validated_data["password"],
         )
-
-    if request.method in ("GET", "PATCH"):
-        try:
-            profile = SupplierProfile.objects.get(user=request.user)
-        except SupplierProfile.DoesNotExist:
+        if user is None:
+            # Same message for wrong email, wrong password and blocked user.
             return Response(
-                {"detail": "Supplier profile does not exist."},
-                status=status.HTTP_404_NOT_FOUND,
+                {"message": "Invalid email or password.", "errors": {}},
+                status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        if request.method == "PATCH":
-            serializer = SupplierProfileSerializer(
-                profile,
-                data=request.data,
-                partial=True,
-            )
+        update_last_login(None, user)
+        tokens = services.create_tokens_for_user(user)
+        return Response({**tokens, "user": UserSerializer(user, context={"request": request}).data})
+
+
+class TokenRefreshAPIView(APIView):
+    """#A #S #C  POST /api/v1/auth/token/refresh/  -> new access + refresh."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_refresh"
+
+    def get_authenticate_header(self, request):
+        # Lets DRF answer 401 (not 403) when the refresh token is bad.
+        return 'Bearer realm="api"'
+
+    def post(self, request):
+        RefreshInputSerializer(data=request.data).is_valid(raise_exception=True)
+
+        serializer = TokenRefreshSerializer(data=request.data)
+        try:
             serializer.is_valid(raise_exception=True)
+        except TokenError as exc:
+            raise InvalidToken(exc.args[0])
+        return Response(serializer.validated_data)
 
-            changes = serializer.validated_data
-            if changes:
-                for field, value in changes.items():
-                    setattr(profile, field, value)
-                profile.save(update_fields=list(changes))
 
-        return Response(SupplierProfileSerializer(profile).data)
+class LogoutAPIView(APIView):
+    """#A #S #C  POST /api/v1/auth/logout/  -> the refresh token stops working."""
 
-    serializer = SupplierProfileSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
+    permission_classes = [IsAuthenticated]
 
-    profile, created = SupplierProfile.objects.get_or_create(
-        user=request.user,
-        defaults=serializer.validated_data,
-    )
+    def post(self, request):
+        serializer = LogoutInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
 
-    if not created:
-        return Response(
-            {"detail": "Your supplier profile already exists."},
-            status=status.HTTP_409_CONFLICT,
+        services.logout_user(request.user, serializer.validated_data["refresh"])
+        return Response({"message": "Logged out."})
+
+
+# ===========================================================================
+# My account  (#A #S #C - everyone who is logged in)
+# ===========================================================================
+
+class MeAPIView(APIView):
+    """
+    #A #S #C  GET   /api/v1/auth/me/  -> my account
+    #A #S #C  PATCH /api/v1/auth/me/  -> change first_name, last_name, phone
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(UserSerializer(request.user, context={"request": request}).data)
+
+    def patch(self, request):
+        serializer = MeUpdateInputSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+
+        user = request.user
+        changes = serializer.validated_data
+        for field, value in changes.items():
+            setattr(user, field, value)
+        if changes:
+            user.save(update_fields=list(changes))
+
+        return Response(UserSerializer(user, context={"request": request}).data)
+
+
+class ChangePasswordAPIView(APIView):
+    """#A #S #C  POST /api/v1/auth/password/change/  -> logs out other devices."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "auth_password"
+
+    def post(self, request):
+        serializer = ChangePasswordInputSerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+
+        services.set_new_password(request.user, serializer.validated_data["new_password"])
+        return Response({"message": "Password changed. Please log in again."})
+
+
+class MyPhotoUploadAPIView(APIView):
+    """
+    #A #S #C  POST /api/v1/auth/me/photo/upload/
+              multipart/form-data: file (JPG, PNG, WEBP)
+              Saved in S3 as profile/user<id>.<ext>. Returns my account with photo_key + photo_url.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = FileUploadInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        services.set_profile_photo(request.user, serializer.validated_data["file"])
+        return Response(UserSerializer(request.user, context={"request": request}).data)
+
+
+class MyPhotoDeleteAPIView(APIView):
+    """#A #S #C  POST /api/v1/auth/me/photo/delete/  -> removes my photo."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        services.remove_profile_photo(request.user)
+        return Response(UserSerializer(request.user, context={"request": request}).data)
+
+
+class SendVerificationOTPAPIView(APIView):
+    """#A #S #C  POST /api/v1/auth/otp/send/  -> emails a code to verify my account."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "auth_otp"
+
+    def post(self, request):
+        if request.user.is_verified:
+            return Response({"message": "Your account is already verified."})
+
+        services.send_otp(request.user, OTPChallenge.Purpose.VERIFY_ACCOUNT)
+        return Response({"message": "A code has been sent to your email."})
+
+
+class VerifyOTPAPIView(APIView):
+    """#A #S #C  POST /api/v1/auth/otp/verify/  -> marks my account verified."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "auth_otp"
+
+    def post(self, request):
+        serializer = OTPVerifyInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        services.verify_otp(
+            request.user,
+            OTPChallenge.Purpose.VERIFY_ACCOUNT,
+            serializer.validated_data["otp"],
+        )
+        services.mark_user_verified(request.user)
+        return Response({"message": "Account verified.", "user": UserSerializer(request.user, context={"request": request}).data})
+
+
+# ===========================================================================
+# Forgot password (public)
+# ===========================================================================
+
+class ForgotPasswordAPIView(APIView):
+    """#A #S #C  POST /api/v1/auth/password/forgot/  -> emails a reset code."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_password"
+
+    def post(self, request):
+        serializer = ForgotPasswordInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = services.find_active_user_by_email(serializer.validated_data["email"])
+        if user is not None:
+            try:
+                services.send_otp(user, OTPChallenge.Purpose.RESET_PASSWORD)
+            except Exception:
+                pass  # Same answer either way, so nobody can test which emails exist.
+
+        return Response({"message": "If this email is registered, a reset code has been sent."})
+
+
+class ResetPasswordAPIView(APIView):
+    """#A #S #C  POST /api/v1/auth/password/reset/  -> set a new password with the code."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_password"
+
+    def post(self, request):
+        serializer = ResetPasswordInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        user = services.find_active_user_by_email(data["email"])
+        if user is None:
+            return Response(
+                {"message": "Invalid or expired code.", "errors": {"otp": ["Invalid or expired code."]}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        services.verify_otp(user, OTPChallenge.Purpose.RESET_PASSWORD, data["otp"])
+
+        # Check the new password strength only after the code is right.
+        try:
+            check_password_strength(data["new_password"], user=user)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"new_password": exc.detail})
+
+        services.set_new_password(user, data["new_password"])
+        return Response({"message": "Password reset. Please log in."})
+
+
+# ===========================================================================
+# Customer profile  (#C)
+# ===========================================================================
+
+class CustomerProfileAPIView(APIView):
+    """
+    #C  GET   /api/v1/customer/profile/  -> my profile
+    #C  PATCH /api/v1/customer/profile/  -> update full_name, city, address
+    """
+
+    permission_classes = [IsCustomer]
+
+    def get_profile(self, request):
+        profile, _ = CustomerProfile.objects.select_related("user").get_or_create(
+            user=request.user
+        )
+        return profile
+
+    def get(self, request):
+        return Response(CustomerProfileSerializer(self.get_profile(request), context={"request": request}).data)
+
+    def patch(self, request):
+        serializer = CustomerProfileInputSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+
+        profile = self.get_profile(request)
+        changes = serializer.validated_data
+        for field, value in changes.items():
+            setattr(profile, field, value)
+        if changes:
+            profile.save(update_fields=[*changes, "updated_at"])
+
+        return Response(CustomerProfileSerializer(profile, context={"request": request}).data)
+
+
+# ===========================================================================
+# Supplier profile  (#S)
+# ===========================================================================
+
+class SupplierProfileAPIView(APIView):
+    """
+    #S  GET   /api/v1/supplier/profile/  -> my business profile
+    #S  POST  /api/v1/supplier/profile/  -> create it once (status PENDING)
+    #S  PATCH /api/v1/supplier/profile/  -> update it
+    approval_status is changed only by admin. When a REJECTED supplier edits
+    the profile, it goes back to PENDING so admin reviews it again.
+    """
+
+    permission_classes = [IsSupplier]
+
+    def get_profile(self, request):
+        return (
+            SupplierProfile.objects.select_related("user")
+            .filter(user=request.user)
+            .first()
         )
 
-    return Response(
-        SupplierProfileSerializer(profile).data,
-        status=status.HTTP_201_CREATED,
-    )
+    def not_found(self):
+        return Response(
+            {"message": "Supplier profile does not exist. Create it first.", "errors": {}},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    def get(self, request):
+        profile = self.get_profile(request)
+        if profile is None:
+            return self.not_found()
+        return Response(SupplierProfileSerializer(profile, context={"request": request}).data)
+
+    def post(self, request):
+        if self.get_profile(request) is not None:
+            return Response(
+                {"message": "Your supplier profile already exists.", "errors": {}},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        serializer = SupplierProfileInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            profile = SupplierProfile.objects.create(user=request.user, **serializer.validated_data)
+        except IntegrityError:  # Two create requests at the same moment.
+            return Response(
+                {"message": "Your supplier profile already exists.", "errors": {}},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(SupplierProfileSerializer(profile, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+    def patch(self, request):
+        profile = self.get_profile(request)
+        if profile is None:
+            return self.not_found()
+
+        serializer = SupplierProfileInputSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+
+        changes = dict(serializer.validated_data)
+        if changes and profile.approval_status == SupplierProfile.ApprovalStatus.REJECTED:
+            changes["approval_status"] = SupplierProfile.ApprovalStatus.PENDING
+
+        for field, value in changes.items():
+            setattr(profile, field, value)
+        if changes:
+            profile.save(update_fields=[*changes, "updated_at"])
+
+        return Response(SupplierProfileSerializer(profile, context={"request": request}).data)
+
+
+class SupplierDocumentListAPIView(APIView):
+    """#S  GET /api/v1/supplier/kyc-documents/  -> my KYC files with file_key + file_url."""
+
+    permission_classes = [IsSupplier]
+
+    def get(self, request):
+        profile = get_object_or_404(SupplierProfile, user=request.user)
+        return Response(SupplierDocumentSerializer(profile.documents.all(), many=True, context={"request": request}).data)
+
+
+class SupplierDocumentUploadAPIView(APIView):
+    """
+    #S  POST /api/v1/supplier/kyc-documents/upload/
+        multipart/form-data: document_type + file (PDF, JPG, PNG)
+    """
+
+    permission_classes = [IsSupplier]
+
+    def post(self, request):
+        profile = get_object_or_404(SupplierProfile, user=request.user)
+        if profile.approval_status == SupplierProfile.ApprovalStatus.BLOCKED:
+            return Response(
+                {"message": "Your account is blocked. Contact support.", "errors": {}},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = SupplierDocumentInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        document = services.add_supplier_document(
+            profile,
+            document_type=serializer.validated_data["document_type"],
+            uploaded_file=serializer.validated_data["file"],
+        )
+        return Response(SupplierDocumentSerializer(document, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+
+class SupplierDocumentDeleteAPIView(APIView):
+    """#S  POST /api/v1/supplier/kyc-documents/delete/  body: {"id": 5}  (not after approval)"""
+
+    permission_classes = [IsSupplier]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        # Filtering by the logged in supplier stops access to other suppliers' files.
+        document = get_object_or_404(
+            SupplierDocument.objects.select_related("supplier"),
+            pk=serializer.validated_data["id"],
+            supplier__user=request.user,
+        )
+        if document.supplier.approval_status == SupplierProfile.ApprovalStatus.APPROVED:
+            return Response(
+                {"message": "Documents cannot be removed after approval.", "errors": {}},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        services.delete_supplier_document(document)
+        return Response({"message": "Document deleted."})
+
+
+# ===========================================================================
+# Admin: suppliers  (#A)
+# ===========================================================================
+
+class AdminSupplierSearchAPIView(APIView):
+    """#A  POST /api/v1/admin/suppliers/search/  -> supplier list with filters + paging."""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = AdminSupplierSearchInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        filters = serializer.validated_data
+
+        suppliers = SupplierProfile.objects.select_related("user").order_by("-created_at")
+        if filters.get("approval_status"):
+            suppliers = suppliers.filter(approval_status=filters["approval_status"])
+        if filters.get("city"):
+            suppliers = suppliers.filter(city__iexact=filters["city"])
+        if filters.get("search"):
+            text = filters["search"]
+            suppliers = suppliers.filter(
+                Q(business_name__icontains=text)
+                | Q(owner_name__icontains=text)
+                | Q(user__email__icontains=text)
+                | Q(user__phone__icontains=text)
+            )
+
+        page, page_size = filters["page"], filters["page_size"]
+        total = suppliers.count()
+        start = (page - 1) * page_size
+        return Response({
+            "count": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": math.ceil(total / page_size),
+            "results": AdminSupplierListSerializer(suppliers[start:start + page_size], many=True).data,
+        })
+
+
+class AdminSupplierDetailAPIView(APIView):
+    """#A  POST /api/v1/admin/suppliers/detail/  body: {"id": 3}  -> profile + KYC files."""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        profile = get_object_or_404(
+            SupplierProfile.objects.select_related("user", "reviewed_by").prefetch_related("documents"),
+            pk=serializer.validated_data["id"],
+        )
+        return Response(AdminSupplierDetailSerializer(profile, context={"request": request}).data)
+
+
+class AdminSupplierStatusAPIView(APIView):
+    """
+    Shared code for approve / reject / block. Each subclass sets:
+      new_status        the status to set
+      allowed_from      statuses it may change from
+      input_serializer  OptionalReasonInputSerializer or RequiredReasonInputSerializer
+    """
+
+    permission_classes = [IsAdmin]
+    new_status = None
+    allowed_from = ()
+    input_serializer = OptionalReasonInputSerializer
+    action = ""
+
+    def post(self, request):
+        serializer = self.input_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        profile = get_object_or_404(SupplierProfile.objects.select_related("user"), pk=data["id"])
+        if profile.approval_status not in self.allowed_from:
+            return Response(
+                {
+                    "message": f"Cannot {self.action} a supplier whose status is {profile.approval_status}.",
+                    "errors": {},
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        before, after = services.change_supplier_status(
+            profile, new_status=self.new_status, admin_user=request.user, reason=data["reason"]
+        )
+        log_action(
+            request, action=f"supplier.{self.action}", target=profile,
+            before=before, after=after, reason=data["reason"],
+        )
+        return Response(AdminSupplierDetailSerializer(profile, context={"request": request}).data)
+
+
+class AdminSupplierApproveAPIView(AdminSupplierStatusAPIView):
+    """#A  POST /api/v1/admin/suppliers/approve/  body: {"id": 3, "reason": "optional"}"""
+
+    new_status = SupplierProfile.ApprovalStatus.APPROVED
+    allowed_from = ("PENDING", "REJECTED", "BLOCKED")
+    input_serializer = OptionalReasonInputSerializer
+    action = "approve"
+
+
+class AdminSupplierRejectAPIView(AdminSupplierStatusAPIView):
+    """#A  POST /api/v1/admin/suppliers/reject/  body: {"id": 3, "reason": "required"}"""
+
+    new_status = SupplierProfile.ApprovalStatus.REJECTED
+    allowed_from = ("PENDING",)
+    input_serializer = RequiredReasonInputSerializer
+    action = "reject"
+
+
+class AdminSupplierBlockAPIView(AdminSupplierStatusAPIView):
+    """#A  POST /api/v1/admin/suppliers/block/  body: {"id": 3, "reason": "required"}"""
+
+    new_status = SupplierProfile.ApprovalStatus.BLOCKED
+    allowed_from = ("PENDING", "APPROVED", "REJECTED")
+    input_serializer = RequiredReasonInputSerializer
+    action = "block"
+
+
+# ===========================================================================
+# Admin: users  (#A)
+# ===========================================================================
+
+class AdminUserSearchAPIView(APIView):
+    """#A  POST /api/v1/admin/users/search/  -> customers, suppliers, admins with filters + paging."""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = AdminUserSearchInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        filters = serializer.validated_data
+
+        users = User.objects.order_by("-date_joined")
+        if filters.get("role"):
+            users = users.filter(role=filters["role"])
+        if filters.get("is_active") is not None:
+            users = users.filter(is_active=filters["is_active"])
+        if filters.get("search"):
+            text = filters["search"]
+            users = users.filter(
+                Q(email__icontains=text)
+                | Q(phone__icontains=text)
+                | Q(first_name__icontains=text)
+                | Q(last_name__icontains=text)
+            )
+
+        page, page_size = filters["page"], filters["page_size"]
+        total = users.count()
+        start = (page - 1) * page_size
+        return Response({
+            "count": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": math.ceil(total / page_size),
+            "results": AdminUserSerializer(users[start:start + page_size], many=True, context={"request": request}).data,
+        })
+
+
+class AdminUserDetailAPIView(APIView):
+    """#A  POST /api/v1/admin/users/detail/  body: {"id": 7}"""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = IdInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = get_object_or_404(User, pk=serializer.validated_data["id"])
+        return Response(AdminUserSerializer(user, context={"request": request}).data)
+
+
+class AdminUserBlockAPIView(APIView):
+    """
+    #A  POST /api/v1/admin/users/block/  body: {"id": 7, "reason": "required"}
+    The user cannot log in any more and is logged out on every device.
+    """
+
+    permission_classes = [IsAdmin]
+    block = True
+    input_serializer = RequiredReasonInputSerializer
+
+    def post(self, request):
+        serializer = self.input_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        user = get_object_or_404(User, pk=data["id"])
+        if user.pk == request.user.pk:
+            return Response(
+                {"message": "You cannot block or unblock yourself.", "errors": {}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if user.is_superuser:
+            return Response(
+                {"message": "A superuser cannot be blocked from the API.", "errors": {}},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if user.is_active != self.block:
+            word = "blocked" if self.block else "active"
+            return Response(
+                {"message": f"User is already {word}.", "errors": {}},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        services.set_user_active(user, is_active=not self.block)
+        log_action(
+            request,
+            action="user.block" if self.block else "user.unblock",
+            target=user,
+            before={"is_active": self.block},
+            after={"is_active": not self.block},
+            reason=data["reason"],
+        )
+        return Response(AdminUserSerializer(user, context={"request": request}).data)
+
+
+class AdminUserUnblockAPIView(AdminUserBlockAPIView):
+    """#A  POST /api/v1/admin/users/unblock/  body: {"id": 7, "reason": "optional"}"""
+
+    block = False
+    input_serializer = OptionalReasonInputSerializer

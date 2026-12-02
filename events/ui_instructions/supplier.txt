@@ -1,0 +1,14 @@
+CATALOG (events app) - SUPPLIER APP (#S)
+========================================
+
+Base URL: https://<your-domain>/api/v1
+Public APIs (no token needed). Cache for the session.
+
+1. GET /catalog/categories/    -> [{"id", "name", "description", "icon", "sort_order"}]
+   Use: "Which service do you offer?" when creating a listing (batch 2).
+
+2. GET /catalog/event-types/   -> [{"id", "name", "icon", "sort_order"}]
+   Use: "Events you serve" multi-select on a listing (batch 2).
+
+3. GET /catalog/cities/        -> [{"id", "name", "state"}]
+   Use: city picker in the business profile and service areas on a listing.

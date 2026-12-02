@@ -1,0 +1,30 @@
+ADMIN PANEL APP - ADMIN PANEL (#A)
+==================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <admin access token>
+
+AUDIT LOG SCREEN ("Activity")
+  Every admin action (approve supplier, block user, edit category...) is saved here.
+  Rows cannot be edited or deleted.
+
+  POST /admin/audit-logs/search/
+  Body (all optional):
+    {"action": "supplier.approve", "target_type": "SupplierProfile", "target_id": "12",
+     "actor_id": 1, "date_from": "2026-12-01", "date_to": "2026-12-31",
+     "page": 1, "page_size": 20}
+  200:
+    {"count", "page", "page_size", "total_pages",
+     "results": [{"id", "actor_id", "actor_email", "action", "target_type", "target_id",
+                  "reason", "before": {...}, "after": {...}, "ip_address", "created_at"}]}
+
+  Action names so far:
+    supplier.approve, supplier.reject, supplier.block,
+    user.block, user.unblock,
+    category.create / update / delete, event_type.create / update / delete,
+    city.create / update / delete
+
+  Tip: on a supplier detail page show its history with
+       {"target_type": "SupplierProfile", "target_id": "<supplier id>"}
+
+Dashboard and reports are added to this app in batch 5.

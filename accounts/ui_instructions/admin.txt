@@ -1,0 +1,63 @@
+ACCOUNTS - ADMIN PANEL (#A)
+===========================
+
+Base URL: https://<your-domain>/api/v1
+After login send: Authorization: Bearer <access token>
+Errors: {"message": "...", "errors": {"field": ["..."]}}
+
+Admin accounts are created on the server with:
+    python manage.py createsuperuser
+They log in with the same login API. Every admin action is saved in the audit log.
+
+Ids are never in the URL: every API that works on one record takes {"id": ...} in the body.
+Files come as a path + a temporary link ("file"/"file_url", "photo"/"photo_url").
+The link works ~5 minutes; never save it, call the API again for a fresh one.
+
+Search lists use POST with a JSON body (filters + paging) and return:
+    {"count", "page", "page_size", "total_pages", "results": [...]}
+
+
+1. LOGIN / REFRESH / LOGOUT / ME / CHANGE PASSWORD
+   POST /auth/login/              Body: {"email", "password"} -> check user.role == "ADMIN"
+   POST /auth/token/refresh/      Body: {"refresh"}
+   POST /auth/logout/             Body: {"refresh"}
+   GET  /auth/me/
+   POST /auth/me/photo/upload/    multipart "file"   |   POST /auth/me/photo/delete/
+   POST /auth/password/change/    Body: {"old_password", "new_password"}
+
+
+2. SUPPLIER APPROVAL SCREEN
+   List:   POST /admin/suppliers/search/
+           Body (all optional): {"approval_status": "PENDING|APPROVED|REJECTED|BLOCKED",
+                                 "city": "Pune", "search": "name, email or phone",
+                                 "page": 1, "page_size": 20}
+           Tip: default tab = {"approval_status": "PENDING"}.
+           results[]: {"id", "user_id", "email", "phone", "is_user_active",
+                       "business_name", "city", "approval_status", "created_at"}
+
+   Detail: POST /admin/suppliers/detail/    Body: {"id": 3}
+           Profile + "documents": [{"id", "document_type", "original_name", "file", "file_url", ...}]
+           Open file_url in a new tab to view KYC (valid ~5 minutes; reload detail for new links).
+
+   Actions (show buttons by current status):
+     Approve: POST /admin/suppliers/approve/   Body: {"id": 3, "reason": "optional"}
+              allowed from PENDING, REJECTED, BLOCKED
+     Reject:  POST /admin/suppliers/reject/    Body: {"id": 3, "reason": "required"}
+              allowed from PENDING
+     Block:   POST /admin/suppliers/block/     Body: {"id": 3, "reason": "required"}
+              allowed from PENDING, APPROVED, REJECTED
+     200 -> updated detail.  409 -> action not allowed for the current status.
+
+
+3. USERS SCREEN (customers, suppliers, admins)
+   List:    POST /admin/users/search/
+            Body (all optional): {"role": "CUSTOMER|SUPPLIER|ADMIN", "is_active": true/false,
+                                  "search": "email, phone or name", "page": 1, "page_size": 20}
+   Detail:  POST /admin/users/detail/    Body: {"id": 7}
+   Block:   POST /admin/users/block/     Body: {"id": 7, "reason": "required"}
+            The user is logged out everywhere and cannot log in.
+   Unblock: POST /admin/users/unblock/   Body: {"id": 7, "reason": "optional"}
+   400 -> you tried to block yourself.  403 -> superusers cannot be blocked.  409 -> already in that state.
+
+   Difference: "block supplier" (section 2) hides the business but the supplier can still log in
+   and see the reason. "Block user" stops the login completely.

@@ -1,0 +1,4 @@
+ADMIN PANEL APP - CUSTOMER APP (#C)
+===================================
+
+No customer APIs in this app. It is used only by the admin panel.

@@ -1,0 +1,20 @@
+CATALOG (events app) - CUSTOMER APP (#C)
+========================================
+
+Base URL: https://<your-domain>/api/v1
+These APIs are public (no token needed). Cache the result for the session.
+
+1. GET /catalog/categories/
+   -> [{"id", "name", "description", "icon", "sort_order"}]
+   Use: home screen service tiles (Photography, Band, Decoration...).
+   "icon" is a name the app maps to its own icon set.
+
+2. GET /catalog/event-types/
+   -> [{"id", "name", "icon", "sort_order"}]
+   Use: "What are you planning?" picker (Marriage, Birthday...).
+
+3. GET /catalog/cities/
+   -> [{"id", "name", "state"}]
+   Use: city picker in profile, browse filters and event requests.
+
+Lists are already sorted. Only active items are returned.
