@@ -27,7 +27,8 @@ AUDIT LOG SCREEN ("Activity")
     subscription.activate / extend / cancel,
     listing.approve / reject,
     request.assign / status / update / send_leads / connect,
-    notification.broadcast, export.csv
+    notification.broadcast, export.csv,
+    review.hide / review.unhide, ticket.reply / assign / status
 
   Tip: on a supplier detail page show its history with
        {"target_type": "SupplierProfile", "target_id": "<supplier id>"}
@@ -37,7 +38,8 @@ AUDIT LOG SCREEN ("Activity")
 
 DASHBOARD (home screen of the admin panel)
   GET /admin/dashboard/
-  -> {"to_do": {"suppliers_to_review", "listings_to_review", "new_requests", "unassigned_requests"},
+  -> {"to_do": {"suppliers_to_review", "listings_to_review", "new_requests", "unassigned_requests",
+                "tickets_to_answer"},
       "users": {"customers", "suppliers", "new_this_month"},
       "suppliers": {"PENDING", "APPROVED", "REJECTED", "BLOCKED"},
       "listings": {"live", "pending_approval"},
@@ -45,10 +47,24 @@ DASHBOARD (home screen of the admin panel)
       "requests": {"SUBMITTED", "UNDER_REVIEW", "SUPPLIERS_CONTACTED", "CONFIRMED", "COMPLETED",
                    "CANCELLED", "open"},
       "leads": {"waiting_for_supplier", "connections_this_month"},
-      "revenue": {"today", "this_month", "total_online", "total_manual"}}   (amounts are strings "1299.00")
-  Show "to_do" as cards that open the matching list (supplier queue, listing queue, request inbox).
+      "support": {"open", "unassigned", "high_priority", "not_delivered_open"},
+      "reviews": {"average_rating" (null if none), "count", "this_month", "not_delivered_this_month"},
+      "revenue": {"today", "this_month", "total_online", "total_manual"},   (amounts are strings "1299.00")
+      "trends": [{"month": "2026-01", "new_customers", "new_suppliers", "requests", "connections",
+                  "revenue": "12990.00"}]}   12 rows, oldest first
+  Show "to_do" as cards that open the matching list (supplier queue, listing queue, request inbox,
+  ticket inbox with {"status": "OPEN"}).
+  Draw "trends" as graphs: one line / bar series per field, x axis = month.
+  "support.not_delivered_open" = customers who said a service was NOT delivered: show it in red.
 
-REPORTS  (dates "YYYY-MM-DD", India time, both optional)
+REPORTS PAGE  (dates "YYYY-MM-DD", India time, both optional)
+  GET /admin/reports/list/
+  -> {"results": [{"key", "title", "description", "url", "method": "POST",
+                   "filters": [{"name", "type": "date|choice|number", "choices"?, "required"}],
+                   "export_url": "/api/v1/admin/exports/..." or null}]}
+  Build the Reports menu and each report's filter boxes from this list. keys today:
+  revenue, requests, suppliers, reviews, support. A new report later shows up without app changes.
+
   POST /admin/reports/revenue/    {"date_from", "date_to", "group_by": "day" | "month"}
   -> {"total", "total_online", "total_manual", "count",
       "rows": [{"period": "2026-12" or "2026-12-02", "online", "manual", "total", "count"}],
@@ -65,6 +81,28 @@ REPORTS  (dates "YYYY-MM-DD", India time, both optional)
   POST /admin/reports/suppliers/  {"date_from", "date_to", "limit": 50}
   -> {"results": [{"supplier_id", "business_name", "city", "leads_received", "leads_answered",
                    "leads_won", "answer_rate_percent", "connections", "jobs_done"}]}  best first
+
+  POST /admin/reports/reviews/    {"date_from", "date_to"}   (by review date)
+  -> {"summary": {"count", "average_rating", "delivered", "not_delivered", "not_delivered_percent",
+                  "hidden", "replied_percent", "stars": {"5", "4", "3", "2", "1"},
+                  "previous_period"?: {"date_from", "date_to", "count", "average_rating", "count_change_percent"}},
+      "by_month": [{"month", "count", "average_rating"}],             12 rows (graph)
+      "lowest_rated": [{"supplier_id", "business_name", "city", "average_rating", "reviews"}],   10 rows
+      "highest_rated": [... same ...],
+      "not_delivered": [{"review_id", "supplier_id", "business_name", "request_id", "rating", "comment",
+                         "created_at", "tickets": [{"id", "status"}]}]}   newest 20
+     previous_period is there when both dates are sent: the same number of days just before.
+     Show count_change_percent as a green / red arrow on the summary card.
+
+  POST /admin/reports/support/    {"date_from", "date_to"}   (by ticket open date)
+  -> {"summary": {"total", "open", "high_priority_open", "unassigned_open", "resolved_or_closed",
+                  "avg_first_reply_hours", "avg_resolution_hours",
+                  "previous_period"?: {"date_from", "date_to", "total", "total_change_percent"}},
+      "by_status": {"OPEN", "IN_PROGRESS", "WAITING_FOR_USER", "RESOLVED", "CLOSED"},
+      "by_category": {"PAYMENT", "REQUEST", "DELIVERY", "LISTING", "ACCOUNT", "OTHER"},
+      "by_role": {"CUSTOMER", "SUPPLIER"},
+      "by_month": [{"month", "opened", "resolved"}],                   12 rows (graph)
+      "open_by_admin": [{"admin_id", "email", "open"}]}
 
 CSV EXPORTS  (the answer is a file, not JSON)
   POST /admin/exports/users/        {"role": "CUSTOMER|SUPPLIER|ADMIN", "date_from", "date_to"}

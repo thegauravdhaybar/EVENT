@@ -108,12 +108,22 @@ class PublicListingCardSerializer(serializers.Serializer):
     business_name = serializers.CharField(source="supplier.business_name", read_only=True)
     supplier_city = serializers.CharField(source="supplier.city", read_only=True)
     cover = serializers.SerializerMethodField()
+    # Stars of the supplier (visible reviews). Filled by reviews.services.with_supplier_rating().
+    rating_average = serializers.SerializerMethodField()
+    rating_count = serializers.SerializerMethodField()
 
     def get_cover(self, listing):
         for media in listing.media.all():
             if media.is_cover:
                 return MediaSerializer(media, context=self.context).data
         return None
+
+    def get_rating_average(self, listing):
+        value = getattr(listing, "rating_average", None)
+        return round(float(value), 1) if value is not None else None
+
+    def get_rating_count(self, listing):
+        return getattr(listing, "rating_count", 0) or 0
 
 
 class PublicListingDetailSerializer(PublicListingCardSerializer):

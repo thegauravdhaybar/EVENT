@@ -156,6 +156,7 @@ class MyPaymentSearchAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
 
+        services.expire_old_orders()  # statuses up to date on read (no worker needed)
         payments = PaymentOrder.objects.filter(supplier__user=request.user)
         if filters.get("status"):
             payments = payments.filter(status=filters["status"])
@@ -195,6 +196,7 @@ class AdminPaymentSearchAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
 
+        services.expire_old_orders()  # statuses up to date on read (no worker needed)
         payments = PaymentOrder.objects.select_related("supplier__user")
         if filters.get("status"):
             payments = payments.filter(status=filters["status"])

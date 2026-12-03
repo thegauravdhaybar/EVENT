@@ -35,6 +35,7 @@ urlpatterns = [
     path("admin/requests/send-to-suppliers/", views.AdminSendLeadsAPIView.as_view()),
     path("admin/requests/connect/", views.AdminConnectAPIView.as_view()),
     # ----- #S supplier -----
+    path("supplier/dashboard/", views.SupplierDashboardAPIView.as_view()),
     path("supplier/leads/search/", views.MyLeadSearchAPIView.as_view()),
     path("supplier/leads/detail/", views.MyLeadDetailAPIView.as_view()),
     path("supplier/leads/accept/", views.MyLeadAcceptAPIView.as_view()),

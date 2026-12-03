@@ -5,24 +5,30 @@ Base URL: https://<your-domain>/api/v1
 Send: Authorization: Bearer <access token>  (admin account)
 
 PURPOSE
-  Admin bell (in-app only, no emails) + announcements to users.
+  Admin bell (in-app + web push, no emails) + announcements to users.
 
   Kinds an admin gets:
     request.submitted  a customer sent a new event request (data: request_id)
     lead.answered      a supplier accepted / quoted / declined (data: request_id, lead_id)
                        goes to the assigned admin, or to all admins when nobody is assigned
+    ticket.new         a customer / supplier opened a help ticket (data: ticket_id)
+    ticket.user_reply  the user answered a ticket (data: ticket_id)
+    ticket.assigned    a ticket was assigned to you (data: ticket_id)
 
 1. BELL
    GET  /admin/notifications/unread-count/
    POST /admin/notifications/search/     {"is_read", "kind", "page", "page_size"}
    POST /admin/notifications/mark-read/  {"ids": [..]} or {"all": true}
-   POST /admin/notifications/devices/register/ | unregister/   (only if the panel uses web push)
+   POST /admin/notifications/delete/     {"ids": [..]} or {"all": true}
+   POST /admin/notifications/devices/register/ | unregister/   {"token", "platform": "WEB"}
+        Register the browser's Firebase token after login to get web push (README: Firebase).
    Same request/response shapes as the customer/supplier files.
 
 2. ANNOUNCEMENT
    POST /admin/notifications/broadcast/
         {"audience": "ALL|SUPPLIER|CUSTOMER", "title" (max 150), "body", "send_email": false}
    201 -> {"sent": 120}
-   In-app + push to every active user in the group. send_email=true also emails
-   them (slow for big lists unless Redis + Celery worker are running).
+   In-app + push to every active user in the group (push goes out at once, 500 devices per
+   Firebase call). send_email=true also emails them: the first 100 at once, the rest in chunks
+   of 300 by housekeeping (no worker needed).
    Saved in the audit log as notification.broadcast.

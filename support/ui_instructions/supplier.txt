@@ -1,0 +1,42 @@
+HELP / SUPPORT TICKETS - SUPPLIER APP (#S)
+==========================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (supplier account)
+
+PURPOSE
+  "Help" screen. The supplier writes to our team about a problem; the team answers in the
+  same ticket (a chat). Notifications: kind "ticket.reply" (data: ticket_id, status) when
+  our team answers, "ticket.status" when the status changes.
+
+CATEGORIES   PAYMENT, REQUEST, DELIVERY, LISTING, ACCOUNT, OTHER
+STATUS       OPEN -> IN_PROGRESS -> WAITING_FOR_USER ("Waiting for your reply") -> RESOLVED -> CLOSED
+             Your reply moves WAITING_FOR_USER / RESOLVED back to OPEN.
+             RESOLVED with no new message for 7 days becomes CLOSED. CLOSED is final.
+
+1. NEW TICKET
+   POST /supplier/support/tickets/create/
+     JSON: {"subject"* (max 150), "category"*, "message"* (max 5000), "request_id" (optional)}
+     With a file: send the same fields as multipart/form-data + "attachment" (PDF, JPG, PNG, WEBP,
+     max 5 MB, checked on the server).
+   201 -> the ticket (same as detail). request_id must be an event request you got a lead for.
+   Limited to 20 per hour (create + reply).
+
+2. MY TICKETS
+   POST /supplier/support/tickets/search/  {"status" (optional), "page", "page_size"}
+   -> {"count", ..., "results": [{"id", "subject", "category", "status", "status_label",
+       "priority", "request_id", "review_id", "last_message_at", "created_at"}]}  newest activity first
+
+3. TICKET CHAT
+   POST /supplier/support/tickets/detail/  {"id"}
+   -> card fields + {"resolved_at", "closed_at",
+      "messages": [{"id", "is_staff", "author_name" ("Support team" for our team), "text",
+                    "attachment", "attachment_url", "attachment_name", "attachment_type", "created_at"}]}
+   Show is_staff=true messages on the left. attachment_url is a temporary link.
+
+4. REPLY
+   POST /supplier/support/tickets/reply/  {"id", "message"*, "attachment" (file, optional)}
+   409 when the ticket is CLOSED (show "Open a new ticket").
+
+5. CLOSE ("My problem is solved")
+   POST /supplier/support/tickets/close/  {"id"}

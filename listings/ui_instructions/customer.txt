@@ -30,6 +30,10 @@ Ids are never in the URL: send {"id": ...} in the JSON body.
        "supplier": {"id", "business_name", "city", "about", "photo", "photo_url"}}
    Supplier phone/email are NOT shown. Contact is shared after admin connects
    the customer and supplier (batch 3).
+   Cards and the detail also have "rating_average" (e.g. 4.3, null when no reviews yet)
+   and "rating_count": the supplier's stars. Show them as ★ 4.3 (12).
+   Reviews list for the detail page: POST /browse/reviews/search/ {"listing_id"}
+   (see reviews/ui_instructions/customer.txt).
    404 -> listing is no longer available (show "This service is not available").
 
 Price units: PER_EVENT "per event", PER_DAY "per day", PER_HOUR "per hour",

@@ -100,6 +100,7 @@ def lead_queryset():
 
 def get_my_request(request, request_id):
     """A request of the logged in customer. Other customers' requests give 404."""
+    services.close_past_requests(customer=request.user)  # past event dates close on read
     return get_object_or_404(request_queryset(), pk=request_id, customer=request.user)
 
 
@@ -125,6 +126,7 @@ class MyRequestSearchAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
 
+        services.close_past_requests(customer=request.user)  # past event dates close on read
         requests = request_queryset().filter(customer=request.user)
         if filters.get("status"):
             requests = requests.filter(status=filters["status"])
@@ -334,6 +336,7 @@ class AdminRequestSearchAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
 
+        services.close_past_requests()  # past event dates close on read
         # Drafts belong to the customer until they are submitted.
         requests = (
             EventRequest.objects.exclude(status=EventRequest.Status.DRAFT)
@@ -373,6 +376,7 @@ class AdminRequestCountsAPIView(APIView):
     permission_classes = [IsAdmin]
 
     def get(self, request):
+        services.close_past_requests()
         rows = EventRequest.objects.values("status").annotate(total=Count("id"))
         counts = {choice: 0 for choice in EventRequest.Status.values}
         for row in rows:
@@ -389,6 +393,7 @@ class AdminRequestDetailAPIView(APIView):
     def post(self, request):
         serializer = IdInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        services.close_past_requests()  # past event dates close on read
         return admin_detail_response(request, serializer.validated_data["id"])
 
 
@@ -582,6 +587,22 @@ def lead_response(request, lead_id):
     return Response(SupplierLeadDetailSerializer(lead, context={"request": request}).data)
 
 
+class SupplierDashboardAPIView(APIView):
+    """
+    #S  GET /api/v1/supplier/dashboard/
+    -> profile, subscription, cards (leads, answer rate, jobs, rating ...), upcoming events,
+       6-month trend graph, numbers per listing
+    """
+
+    permission_classes = [IsSupplier]
+
+    def get(self, request):
+        from accounts.models import SupplierProfile
+
+        supplier = get_object_or_404(SupplierProfile, user=request.user)
+        return Response(services.supplier_dashboard(supplier))
+
+
 class MyLeadSearchAPIView(APIView):
     """#S  POST /api/v1/supplier/leads/search/  {"status"?, "page", "page_size"}"""
 
@@ -592,6 +613,7 @@ class MyLeadSearchAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
 
+        services.expire_old_leads(supplier_user=request.user)  # statuses up to date on read
         leads = lead_queryset().filter(supplier__user=request.user)
         if filters.get("status"):
             leads = leads.filter(status=filters["status"])

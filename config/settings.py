@@ -70,6 +70,8 @@ INSTALLED_APPS = [
     "event_requests",
     "payments",
     "notifications",
+    "reviews",
+    "support",
 ]
 
 MIDDLEWARE = [
@@ -77,6 +79,8 @@ MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Time-based jobs without a worker (config/housekeeping.py).
+    "config.housekeeping.HousekeepingMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -216,6 +220,7 @@ REST_FRAMEWORK = {
         "auth_password": os.getenv("THROTTLE_PASSWORD", "5/minute"),
         "payments": os.getenv("THROTTLE_PAYMENTS", "20/minute"),
         "exports": os.getenv("THROTTLE_EXPORTS", "10/minute"),
+        "support": os.getenv("THROTTLE_SUPPORT", "20/hour"),
     },
     "NUM_PROXIES": env_int("DJANGO_NUM_PROXIES", 0),
 }
@@ -374,17 +379,21 @@ SPECTACULAR_SETTINGS = {
         "ListingStatusEnum": "listings.models.Listing.Status",
         "SupplierStatusEnum": "accounts.models.SupplierProfile.ApprovalStatus",
         "SubscriptionStatusEnum": "subscriptions.models.SupplierSubscription.Status",
+        "TicketStatusEnum": "support.models.Ticket.Status",
+        "TicketSearchStatusEnum": [
+            "OPEN", "IN_PROGRESS", "WAITING_FOR_USER", "RESOLVED", "CLOSED", "OPEN_ANY",
+        ],
+        "TicketReplyStatusEnum": ["IN_PROGRESS", "WAITING_FOR_USER", "RESOLVED"],
     },
 }
 
 
 # ---------------------------------------------------------------------------
-# Background jobs (Celery)
+# Background jobs (Celery) - OPTIONAL
 #
-# REDIS_URL set   -> tasks go to Redis; run a worker and beat (see BATCH_4_NOTES.md).
-# REDIS_URL empty -> no Redis needed: tasks run straight away inside the request
-#                    ("eager"), and scheduled jobs run from management commands
-#                    (Task Scheduler / cron).
+# Since batch 6 nothing depends on a worker: email / push are sent straight away
+# and time-based jobs run through config/housekeeping.py. Celery beat can still
+# run the old scheduled tasks if you start it; they are safe to run alongside.
 # ---------------------------------------------------------------------------
 
 from celery.schedules import crontab  # noqa: E402
@@ -441,9 +450,29 @@ INVOICE_GSTIN = os.getenv("INVOICE_GSTIN", "")
 
 # false = only in-app notifications, no emails.
 NOTIFICATION_EMAILS = env_bool("NOTIFICATION_EMAILS", True)
-# Firebase service account JSON file for mobile push. Empty = push turned off.
-# Needs: pip install firebase-admin
+# Firebase service account JSON file for push (Android, iOS, web). Empty = push turned off.
 FCM_CREDENTIALS_FILE = os.getenv("FCM_CREDENTIALS_FILE", "")
+
+
+# ---------------------------------------------------------------------------
+# Housekeeping (no worker needed, see config/housekeeping.py)
+# ---------------------------------------------------------------------------
+
+# Run the time-based jobs at most once every N minutes, on a normal API request. 0 = off
+# (then use `python manage.py run_housekeeping` from cron, or Celery beat).
+HOUSEKEEPING_MINUTES = env_int("HOUSEKEEPING_MINUTES", 10)
+
+
+# ---------------------------------------------------------------------------
+# Reviews and support tickets
+# ---------------------------------------------------------------------------
+
+# A customer can review a supplier for this many days after the request is COMPLETED.
+REVIEW_WINDOW_DAYS = env_int("REVIEW_WINDOW_DAYS", 60)
+# Support ticket attachments (PDF, JPG, PNG, WEBP).
+SUPPORT_ATTACHMENT_MAX_MB = env_int("SUPPORT_ATTACHMENT_MAX_MB", 5)
+# RESOLVED tickets with no new message for this many days become CLOSED.
+SUPPORT_AUTO_CLOSE_DAYS = env_int("SUPPORT_AUTO_CLOSE_DAYS", 7)
 
 
 # ---------------------------------------------------------------------------

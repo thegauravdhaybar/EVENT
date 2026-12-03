@@ -1,4 +1,5 @@
 # Full stack on one server:  MySQL + Redis + Django (gunicorn) + Celery worker + Celery beat + nginx
+# (worker and beat are optional since batch 6)
 #
 #   1. cp .env.example .env   and fill it in (DJANGO_DEBUG=false, a long DJANGO_SECRET_KEY,
 #      DB_PASSWORD, MYSQL_ROOT_PASSWORD, DJANGO_ALLOWED_HOSTS=your domain or server IP).
@@ -64,17 +65,24 @@ services:
     volumes:
       - static-files:/app/staticfiles
       - media-files:/app/media
+      # Firebase key: put it at ./secrets/firebase.json and set
+      # FCM_CREDENTIALS_FILE=/app/secrets/firebase.json in .env (README: Firebase push).
+      - ./secrets:/app/secrets:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
 
+  # worker + beat are OPTIONAL since batch 6: email / push and every time-based job work
+  # without them (config/housekeeping.py). Keep them if you like jobs on a fixed clock,
+  # or remove both services.
   worker:
     <<: *django
     command: ["celery", "-A", "config", "worker", "-l", "info", "--concurrency", "2"]
     volumes:
       - media-files:/app/media
+      - ./secrets:/app/secrets:ro
 
   beat:
     <<: *django

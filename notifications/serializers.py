@@ -22,7 +22,9 @@ class NotificationSearchInputSerializer(serializers.Serializer):
     page_size = serializers.IntegerField(required=False, min_value=1, max_value=100, default=20)
 
 
-class MarkReadInputSerializer(serializers.Serializer):
+class IdsOrAllInputSerializer(serializers.Serializer):
+    """{"ids": [1, 2]}  or  {"all": true}"""
+
     ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, max_length=200)
     all = serializers.BooleanField(required=False, default=False)
 
@@ -30,6 +32,9 @@ class MarkReadInputSerializer(serializers.Serializer):
         if not data.get("all") and not data.get("ids"):
             raise serializers.ValidationError("Send ids: [..] or all: true.")
         return data
+
+
+MarkReadInputSerializer = IdsOrAllInputSerializer
 
 
 class DeviceRegisterInputSerializer(serializers.Serializer):

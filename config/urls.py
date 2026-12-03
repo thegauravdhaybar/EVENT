@@ -19,6 +19,8 @@ urlpatterns = [
     path("api/v1/", include("event_requests.urls")),
     path("api/v1/", include("payments.urls")),
     path("api/v1/", include("notifications.urls")),
+    path("api/v1/", include("reviews.urls")),
+    path("api/v1/", include("support.urls")),
 ]
 
 # Swagger UI and the OpenAPI file (API_DOCS_ENABLED, on by default with DEBUG).

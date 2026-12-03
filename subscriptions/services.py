@@ -4,7 +4,7 @@ Subscription rules. Other apps (listings, payments) call these functions.
 from datetime import timedelta
 
 from dateutil.relativedelta import relativedelta
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.models import SupplierProfile
@@ -96,22 +96,29 @@ def cancel_subscription(subscription, reason=""):
     return subscription
 
 
-def expire_finished_subscriptions():
+def expire_finished_subscriptions(supplier=None, limit=500):
     """
     Mark ACTIVE rows whose end date has passed as EXPIRED and tell the supplier
     (unless a renewal already continues it). Returns how many.
+
+    Safe to run at the same moment in two processes: each row is changed with a
+    conditional update, and only the process that changed it sends the notification.
+    Access never waits for this: active_subscriptions() already ignores ended plans.
     """
     from notifications.services import notify
 
     now = timezone.now()
-    finished = list(
-        SupplierSubscription.objects.filter(status=SupplierSubscription.Status.ACTIVE, expires_at__lte=now)
-        .select_related("supplier__user", "plan")
-    )
-    SupplierSubscription.objects.filter(pk__in=[sub.pk for sub in finished]).update(
-        status=SupplierSubscription.Status.EXPIRED, updated_at=now
-    )
-    for subscription in finished:
+    finished = SupplierSubscription.objects.filter(status=SupplierSubscription.Status.ACTIVE, expires_at__lte=now)
+    if supplier is not None:
+        finished = finished.filter(supplier=supplier)
+    count = 0
+    for subscription in finished.select_related("supplier__user", "plan")[:limit]:
+        changed = SupplierSubscription.objects.filter(
+            pk=subscription.pk, status=SupplierSubscription.Status.ACTIVE
+        ).update(status=SupplierSubscription.Status.EXPIRED, updated_at=now)
+        if not changed:
+            continue  # another process did it
+        count += 1
         if get_current_subscription(subscription.supplier) is None:
             notify(
                 subscription.supplier.user,
@@ -121,13 +128,16 @@ def expire_finished_subscriptions():
                      "Renew to show them again.",
                 data={"subscription_id": subscription.pk},
             )
-    return len(finished)
+    return count
 
 
-def send_renewal_reminders():
+def send_renewal_reminders(supplier=None):
     """
     Remind suppliers whose plan ends soon (SUBSCRIPTION_REMINDER_DAYS, e.g. 7, 3, 1)
     and who have not renewed. Each reminder is sent once. Returns how many were sent.
+
+    Runs from housekeeping, and for one supplier when they open the app
+    (supplier=...), so reminders arrive even if no scheduled job ever runs.
     """
     from django.conf import settings
 
@@ -141,6 +151,8 @@ def send_renewal_reminders():
     now = timezone.now()
     sent = 0
     ending_soon = active_subscriptions(now).filter(expires_at__lte=now + timedelta(days=marks[-1]))
+    if supplier is not None:
+        ending_soon = ending_soon.filter(supplier=supplier)
     for subscription in ending_soon.select_related("supplier__user", "plan"):
         renewed = SupplierSubscription.objects.filter(
             supplier=subscription.supplier,
@@ -156,10 +168,17 @@ def send_renewal_reminders():
         already = set(subscription.reminders.values_list("days_before", flat=True))
         if mark in already:
             continue
+        # Claim this mark first. The unique constraint means that if two processes
+        # run at the same moment, only one of them sends the reminder.
+        try:
+            with transaction.atomic():
+                SubscriptionReminder.objects.create(subscription=subscription, days_before=mark)
+        except IntegrityError:
+            continue
         # Also mark the bigger ones as done, so a late job never sends 7 after 3.
         SubscriptionReminder.objects.bulk_create(
             [SubscriptionReminder(subscription=subscription, days_before=day) for day in marks
-             if day >= mark and day not in already],
+             if day > mark and day not in already],
             ignore_conflicts=True,
         )
         days = max(int(seconds_left // 86400), 0)

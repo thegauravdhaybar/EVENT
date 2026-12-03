@@ -78,3 +78,12 @@ STATUS (show as a progress bar)
 7. TIMELINE
    POST /customer/requests/timeline/  {"id"}
    -> [{"from_status", "to_status", "note", "created_at"}]  oldest first
+
+8. AFTER THE EVENT (nothing to tap)
+   The day after the event date the request closes by itself:
+   - a supplier was connected  -> COMPLETED, and you get one notification
+     kind "review.request" (data: request_id). Open the Reviews screen
+     (see reviews/ui_instructions/customer.txt).
+   - no supplier was connected -> CANCELLED with note "Event date passed."
+   The timeline shows "Completed automatically after the event date."
+   It also happens without any server job: it runs whenever the request is opened.

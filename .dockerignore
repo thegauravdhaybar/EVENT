@@ -11,3 +11,7 @@ staticfiles
 *.sqlite3
 .idea
 .vscode
+
+# Firebase / other keys: never in Git or in the image
+secrets/
+*firebase*.json

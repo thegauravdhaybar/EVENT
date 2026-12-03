@@ -74,7 +74,9 @@ def change_status(event_request, new_status, *, user, note=""):
                 status=Lead.Status.CANCELLED, updated_at=now
             )
 
-    if user is None or user.pk != event_request.customer_id:
+    if new_status == Status.COMPLETED:
+        send_review_request(event_request)
+    elif user is None or user.pk != event_request.customer_id:
         label = Status(new_status).label
         notify(
             event_request.customer,
@@ -267,11 +269,106 @@ def answer_lead(lead, *, new_status, message="", quoted_price=None, decline_reas
         notify_admins(kind="lead.answered", title=title, body=body, data=data)
 
 
-def expire_old_leads():
+def expire_old_leads(supplier_user=None):
     """Mark unanswered leads past their time as EXPIRED. Returns how many."""
-    return Lead.objects.filter(status__in=OPEN_LEAD_STATUSES, expires_at__lte=timezone.now()).update(
-        status=Lead.Status.EXPIRED, updated_at=timezone.now()
+    leads = Lead.objects.filter(status__in=OPEN_LEAD_STATUSES, expires_at__lte=timezone.now())
+    if supplier_user is not None:
+        leads = leads.filter(supplier__user=supplier_user)
+    return leads.update(status=Lead.Status.EXPIRED, updated_at=timezone.now())
+
+
+# ---------------------------------------------------------------------------
+# After the event date: close the request by itself
+#
+# Real life: people are busy at a wedding and nobody taps "done". So nobody
+# has to. The day after the event date:
+#   - a request with a connected supplier becomes COMPLETED, and the customer
+#     is asked once to review (stars + "was it delivered?")
+#   - a request where no supplier was ever connected becomes CANCELLED
+#     ("Event date passed")
+# This runs when the request is read (customer or admin screens), for the
+# customer when they open the app, and from housekeeping. No worker needed.
+# Supplier "mark done" is still there but optional: it changes nothing here.
+# ---------------------------------------------------------------------------
+
+PAST_EVENT_STATUSES = (
+    Status.SUBMITTED, Status.UNDER_REVIEW, Status.SUPPLIERS_CONTACTED, Status.CONFIRMED,
+)
+AUTO_COMPLETE_NOTE = "Completed automatically after the event date."
+AUTO_CANCEL_NOTE = "Event date passed."
+
+
+def close_past_requests(customer=None, limit=200):
+    """Close open requests whose event date is before today. Returns how many were closed."""
+    past = EventRequest.objects.filter(status__in=PAST_EVENT_STATUSES, event_date__lt=timezone.localdate())
+    if customer is not None:
+        past = past.filter(customer=customer)
+    closed = 0
+    for event_request in past.select_related("customer").order_by("event_date", "id")[:limit]:
+        if event_request.connections.exists():
+            closed += _close(event_request, Status.COMPLETED, AUTO_COMPLETE_NOTE)
+        else:
+            closed += _close(event_request, Status.CANCELLED, AUTO_CANCEL_NOTE)
+    return closed
+
+
+def _close(event_request, new_status, note):
+    """
+    Move to COMPLETED / CANCELLED without a user. The conditional update means
+    two processes doing this at the same moment change (and notify) only once.
+    """
+    old_status = event_request.status
+    now = timezone.now()
+    fields = {"status": new_status, "updated_at": now}
+    if new_status == Status.COMPLETED:
+        fields["completed_at"] = now
+    else:
+        fields.update(cancelled_at=now, cancel_reason=note)
+    with transaction.atomic():
+        changed = EventRequest.objects.filter(pk=event_request.pk, status=old_status).update(**fields)
+        if not changed:
+            return 0
+        RequestStatusHistory.objects.create(
+            request=event_request, from_status=old_status, to_status=new_status, note=note, changed_by=None
+        )
+        if new_status == Status.CANCELLED:
+            Lead.objects.filter(request_item__request=event_request, status__in=OPEN_LEAD_STATUSES).update(
+                status=Lead.Status.CANCELLED, updated_at=now
+            )
+    for field, value in fields.items():
+        setattr(event_request, field, value)
+
+    if new_status == Status.COMPLETED:
+        send_review_request(event_request)
+    else:
+        notify(
+            event_request.customer,
+            kind="request.status",
+            title=f"Event request #{event_request.pk}: {Status(new_status).label}",
+            body="The event date has passed and no supplier was connected, so the request was closed.",
+            data={"request_id": event_request.pk, "status": new_status},
+        )
+    return 1
+
+
+def send_review_request(event_request):
+    """Ask the customer once to rate the connected supplier(s). Safe to call many times."""
+    claimed = EventRequest.objects.filter(pk=event_request.pk, review_requested_at__isnull=True).update(
+        review_requested_at=timezone.now()
     )
+    if not claimed:
+        return False
+    names = ", ".join(sorted({
+        name for name in event_request.connections.values_list("supplier__business_name", flat=True)
+    }))
+    notify(
+        event_request.customer,
+        kind="review.request",
+        title="How was your event?",
+        body=f"Please rate {names or 'your supplier'} and tell us if everything was delivered. It takes 10 seconds.",
+        data={"request_id": event_request.pk},
+    )
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -338,3 +435,148 @@ def mark_job_done(connection):
         raise error("Already marked as done.")
     connection.job_done_at = timezone.now()
     connection.save(update_fields=["job_done_at"])
+
+
+# ---------------------------------------------------------------------------
+# Supplier dashboard (cards + graph + per listing)
+# ---------------------------------------------------------------------------
+
+WON_LEAD_STATUSES = (Lead.Status.ACCEPTED, Lead.Status.QUOTED)
+ANSWERED_LEAD_STATUSES = (Lead.Status.ACCEPTED, Lead.Status.QUOTED, Lead.Status.DECLINED)
+
+
+def supplier_dashboard(supplier):
+    """Everything the supplier app home screen needs, in one answer."""
+    from django.db.models import Count, Q
+
+    from adminpanel.reports import count_per_month, day_start, last_months
+    from listings.models import Listing
+    from listings.services import count_active_listings, visible_listings
+    from reviews.services import rating_summary, visible_reviews
+    from subscriptions.services import (
+        days_left, expire_finished_subscriptions, send_renewal_reminders,
+    )
+    from support.models import Ticket
+    from support.services import OPEN_STATUSES as OPEN_TICKET_STATUSES
+
+    # Bring this supplier's data up to date first (no worker needed).
+    expire_old_leads(supplier_user=supplier.user)
+    expire_finished_subscriptions(supplier=supplier)
+    send_renewal_reminders(supplier=supplier)
+    close_past_requests_for_supplier(supplier)
+
+    now = timezone.now()
+    today = timezone.localdate()
+    month_begin = day_start(today.replace(day=1))
+    last_90_days = now - timedelta(days=90)
+
+    leads = Lead.objects.filter(supplier=supplier)
+    connections = Connection.objects.filter(supplier=supplier)
+    recent = leads.filter(created_at__gte=last_90_days)
+    received = recent.exclude(status=Lead.Status.CANCELLED).count()
+    answered = recent.filter(status__in=ANSWERED_LEAD_STATUSES).count()
+    response_hours = [
+        (responded - created).total_seconds() / 3600
+        for created, responded in recent.filter(responded_at__isnull=False).values_list("created_at", "responded_at")
+    ]
+
+    upcoming = (
+        connections.filter(
+            request__status__in=(Status.SUPPLIERS_CONTACTED, Status.CONFIRMED), request__event_date__gte=today
+        )
+        .select_related("request__event_type", "request__city", "request_item__category")
+        .order_by("request__event_date", "id")
+    )
+    current = get_current_subscription(supplier)
+    rating = rating_summary(visible_reviews().filter(supplier=supplier))
+
+    keys = last_months(6)
+    lead_months = count_per_month(leads, "created_at", keys)
+    won_months = count_per_month(leads.filter(status__in=WON_LEAD_STATUSES), "created_at", keys)
+    connection_months = count_per_month(connections, "connected_at", keys)
+
+    live_ids = set(visible_listings().filter(supplier=supplier).values_list("id", flat=True))
+    lead_stats = {
+        row["listing_id"]: row
+        for row in leads.filter(listing__isnull=False).values("listing_id").annotate(
+            lead_count=Count("id"),
+            won_count=Count("id", filter=Q(status__in=WON_LEAD_STATUSES)),
+            connection_count=Count("connection"),
+        )
+    }
+    by_listing = sorted(
+        Listing.objects.filter(supplier=supplier).only("id", "title", "status"),
+        key=lambda listing: (-lead_stats.get(listing.pk, {}).get("lead_count", 0), listing.title),
+    )
+
+    return {
+        "profile": {"business_name": supplier.business_name, "approval_status": supplier.approval_status},
+        "subscription": {
+            "has_active_plan": current is not None,
+            "plan_name": current.plan.name if current else None,
+            "expires_at": current.expires_at if current else None,
+            "days_left": days_left(current),
+            "listings_used": count_active_listings(supplier),
+            "listings_limit": current.max_active_listings if current else 0,
+        },
+        "cards": {
+            "new_leads": leads.filter(status__in=OPEN_LEAD_STATUSES, expires_at__gt=now).count(),
+            "leads_this_month": leads.filter(created_at__gte=month_begin).count(),
+            "won_this_month": leads.filter(created_at__gte=month_begin, status__in=WON_LEAD_STATUSES).count(),
+            "answer_rate_percent_90_days": round(answered * 100 / received, 1) if received else 0,
+            "avg_response_hours_90_days": round(sum(response_hours) / len(response_hours), 1) if response_hours else None,
+            "connections_this_month": connections.filter(connected_at__gte=month_begin).count(),
+            "upcoming_jobs": upcoming.count(),
+            "completed_jobs": connections.filter(request__status=Status.COMPLETED).count(),
+            "rating_average": rating["average"],
+            "rating_count": rating["count"],
+            "live_listings": len(live_ids),
+            "listings_waiting_approval": Listing.objects.filter(
+                supplier=supplier, status=Listing.Status.PENDING_APPROVAL
+            ).count(),
+            "open_tickets": Ticket.objects.filter(user=supplier.user, status__in=OPEN_TICKET_STATUSES).count(),
+        },
+        "upcoming_events": [
+            {
+                "connection_id": connection.pk,
+                "lead_id": connection.lead_id,
+                "request_id": connection.request_id,
+                "event_date": connection.request.event_date,
+                "event_type": connection.request.event_type.name,
+                "city": connection.request.city.name,
+                "service": connection.request_item.category.name,
+            }
+            for connection in upcoming[:5]
+        ],
+        "trends": [
+            {"month": key, "leads": lead_months[key], "won": won_months[key], "connections": connection_months[key]}
+            for key in keys
+        ],
+        "by_listing": [
+            {
+                "listing_id": listing.pk,
+                "title": listing.title,
+                "status": listing.status,
+                "is_live": listing.pk in live_ids,
+                "leads": lead_stats.get(listing.pk, {}).get("lead_count", 0),
+                "won": lead_stats.get(listing.pk, {}).get("won_count", 0),
+                "connections": lead_stats.get(listing.pk, {}).get("connection_count", 0),
+            }
+            for listing in by_listing
+        ],
+    }
+
+
+def close_past_requests_for_supplier(supplier):
+    """Close past-date requests this supplier is connected to (so 'completed jobs' is right)."""
+    customers = (
+        EventRequest.objects.filter(
+            connections__supplier=supplier, status__in=PAST_EVENT_STATUSES, event_date__lt=timezone.localdate()
+        )
+        .values_list("customer_id", flat=True)
+        .distinct()
+    )
+    from accounts.models import User
+
+    for customer in User.objects.filter(pk__in=list(customers)[:50]):
+        close_past_requests(customer=customer)

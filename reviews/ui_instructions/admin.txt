@@ -1,0 +1,27 @@
+REVIEWS - ADMIN PANEL (#A)
+==========================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <admin access token>
+
+PURPOSE
+  Every review customers wrote, including the delivery answer. A review with
+  delivered=false has already opened a HIGH priority DELIVERY ticket (see support).
+  Numbers and graphs: POST /admin/reports/reviews/ (adminpanel/ui_instructions/admin.txt).
+
+1. REVIEWS LIST
+   POST /admin/reviews/search/
+   Body (all optional):
+     {"supplier_id", "customer_id", "rating" (exact), "max_rating" (e.g. 2 = bad ones),
+      "delivered": true|false, "is_hidden": true|false,
+      "date_from", "date_to", "page", "page_size"}
+   -> {"count", ..., "results": [{"id", "rating", "comment", "customer_name", "customer_id",
+       "customer_email", "supplier_id", "business_name", "service", "event_type", "listing_id",
+       "listing_title", "request_id", "connection_id", "delivered", "is_hidden", "hidden_reason",
+       "supplier_reply", "replied_at", "created_at", "ticket_ids": [..]}]}
+   Tip: "Not delivered" tab = {"delivered": false}.
+
+2. HIDE / SHOW A REVIEW
+   POST /admin/reviews/hide/  {"id", "hidden": true, "reason"* }   or   {"id", "hidden": false}
+   Hidden reviews disappear from the public list and the supplier's average.
+   Written to the audit log (review.hide / review.unhide).

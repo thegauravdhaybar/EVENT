@@ -58,6 +58,9 @@ class MySubscriptionAPIView(APIView):
         from listings.services import count_active_listings
 
         supplier = get_object_or_404(SupplierProfile, user=request.user)
+        # Status is brought up to date on read, so it is right even if no job ran.
+        services.expire_finished_subscriptions(supplier=supplier)
+        services.send_renewal_reminders(supplier=supplier)
         current = services.get_current_subscription(supplier)
         upcoming = services.get_upcoming_subscriptions(supplier)
 
@@ -78,6 +81,7 @@ class MySubscriptionHistoryAPIView(APIView):
 
     def get(self, request):
         supplier = get_object_or_404(SupplierProfile, user=request.user)
+        services.expire_finished_subscriptions(supplier=supplier)
         subscriptions = supplier.subscriptions.select_related("plan")
         return Response(SubscriptionSerializer(subscriptions, many=True).data)
 
@@ -195,6 +199,7 @@ class AdminSubscriptionSearchAPIView(APIView):
         serializer = AdminSubscriptionSearchInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
+        services.expire_finished_subscriptions()  # statuses up to date on read (no worker needed)
 
         subscriptions = SupplierSubscription.objects.select_related(
             "plan", "supplier__user", "created_by"

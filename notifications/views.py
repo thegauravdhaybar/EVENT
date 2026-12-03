@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 from accounts.models import User
 from adminpanel.services import log_action
 from common.permissions import IsAdmin
+from config.housekeeping import run_for_user
 
 from . import services
 from .models import DeviceToken, Notification
@@ -23,6 +24,7 @@ from .serializers import (
     BroadcastInputSerializer,
     DeviceRegisterInputSerializer,
     DeviceUnregisterInputSerializer,
+    IdsOrAllInputSerializer,
     MarkReadInputSerializer,
     NotificationSearchInputSerializer,
     NotificationSerializer,
@@ -36,6 +38,7 @@ class NotificationSearchAPIView(APIView):
         serializer = NotificationSearchInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
+        run_for_user(request.user)  # due reminders / review requests appear when the app opens
 
         notifications = Notification.objects.filter(user=request.user)
         if filters["is_read"] is not None:
@@ -60,7 +63,19 @@ class NotificationUnreadCountAPIView(APIView):
     """#A #S #C  GET .../notifications/unread-count/  -> {"unread_count": 3}  (bell badge)"""
 
     def get(self, request):
-        return Response({"unread_count": Notification.objects.filter(user=request.user, is_read=False).count()})
+        run_for_user(request.user)  # due reminders / review requests appear when the app opens
+        return Response({"unread_count": services.unread_count(request.user)})
+
+
+class NotificationDeleteAPIView(APIView):
+    """#A #S #C  POST .../notifications/delete/  {"ids": [1, 2]}  or  {"all": true}  (only my own)"""
+
+    def post(self, request):
+        serializer = IdsOrAllInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        deleted = services.delete_notifications(request.user, ids=data.get("ids"), delete_all=data["all"])
+        return Response({"deleted": deleted, "unread_count": services.unread_count(request.user)})
 
 
 class NotificationMarkReadAPIView(APIView):

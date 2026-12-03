@@ -20,6 +20,8 @@ from notifications.services import notify
 from common.permissions import IsAdmin, IsSupplier
 from events.models import Category
 
+from reviews.services import with_supplier_rating
+
 from . import services
 from .models import Listing, ListingMedia
 from .serializers import (
@@ -466,7 +468,7 @@ class BrowseListingSearchAPIView(APIView):
             )
 
         order = {"newest": "-created_at", "price_low": "price", "price_high": "-price"}[filters["sort"]]
-        listings = listings.distinct().order_by(order, "-id")
+        listings = with_supplier_rating(listings.distinct().order_by(order, "-id"))
         return page_response(listings, PublicListingCardSerializer, filters, request)
 
 
@@ -481,7 +483,7 @@ class BrowseListingDetailAPIView(APIView):
         serializer.is_valid(raise_exception=True)
 
         listing = get_object_or_404(
-            services.visible_listings()
+            with_supplier_rating(services.visible_listings())
             .select_related("category", "supplier__user")
             .prefetch_related("media", "event_types", "cities"),
             pk=serializer.validated_data["id"],

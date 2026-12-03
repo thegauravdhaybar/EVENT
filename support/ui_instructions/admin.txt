@@ -1,0 +1,45 @@
+HELP / SUPPORT TICKETS - ADMIN PANEL (#A)
+=========================================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <admin access token>
+
+PURPOSE
+  Every ticket from customers and suppliers. Admins get notifications:
+    ticket.new        a new ticket (data: ticket_id)
+    ticket.user_reply the user answered (to the assigned admin, or all admins if nobody is assigned)
+    ticket.assigned   a ticket was assigned to you
+  Numbers and graphs: POST /admin/reports/support/ (adminpanel/ui_instructions/admin.txt).
+  HIGH priority DELIVERY tickets come from reviews where the customer said "not delivered":
+  ticket.review_id and ticket.request_id link to them.
+
+1. TICKET INBOX
+   POST /admin/support/tickets/search/
+   Body (all optional):
+     {"status": "OPEN|IN_PROGRESS|WAITING_FOR_USER|RESOLVED|CLOSED" or "OPEN_ANY" (first three),
+      "category", "role": "CUSTOMER|SUPPLIER", "priority": "LOW|NORMAL|HIGH",
+      "assigned_to_id", "unassigned": true, "user_id", "request_id",
+      "search" (subject, email or "#12"), "date_from", "date_to", "page", "page_size"}
+   -> {"count", ..., "results": [{"id", "subject", "category", "status", "status_label", "priority",
+       "role", "user_id", "user_email", "assigned_to_id", "assigned_to_email", "request_id",
+       "review_id", "first_staff_reply_at", "last_message_at", "created_at"}]}
+   Suggested tabs: To answer {"status": "OPEN"}, Mine {"assigned_to_id": <me>, "status": "OPEN_ANY"},
+   Unassigned {"unassigned": true, "status": "OPEN_ANY"}, All.
+
+2. TICKET PAGE
+   POST /admin/support/tickets/detail/  {"id"}
+   -> card fields + {"user_phone", "resolved_at", "closed_at", "messages": [...]}  (same messages as the apps)
+
+3. REPLY
+   POST /admin/support/tickets/reply/
+     {"id", "message"*, "attachment" (file, multipart), "status": "IN_PROGRESS|WAITING_FOR_USER|RESOLVED"}
+   Default status after a reply: WAITING_FOR_USER. The first admin who replies is assigned.
+   The user gets a notification (in-app, push, email). 409 when CLOSED.
+
+4. ASSIGN / PRIORITY
+   POST /admin/support/tickets/assign/  {"id", "admin_id" (null = unassign), "priority" (optional)}
+
+5. CHANGE STATUS
+   POST /admin/support/tickets/change-status/  {"id", "status"*, "note"}
+   The user gets the note in the notification. CLOSED is final.
+   Every reply / assign / status change is in the audit log (ticket.reply / assign / status).

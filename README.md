@@ -14,9 +14,14 @@ Django REST API for an event marketplace with three apps on top of it:
 - Customers browse the listings and send an event request with the services they need.
 - Admin sends leads to matching suppliers. Suppliers accept, quote or decline.
 - Admin connects the customer and the supplier. Only then can each see the other's phone and email.
+- The day after the event date the request completes by itself (nobody has to tap "done").
+  The customer is asked once to rate the supplier and say if the service was delivered.
+  "Not delivered" opens a help ticket for admin at once.
+- Customers and suppliers can open help tickets; admin answers them in the admin panel.
 
-Stack: Python 3.13, Django 6.1, Django REST Framework, SimpleJWT, MySQL 8, optional Redis + Celery,
-S3 (or a local folder) for files, Razorpay for payments.
+Stack: Python 3.13, Django 6.1, Django REST Framework, SimpleJWT, MySQL 8, S3 (or a local folder)
+for files, Razorpay for payments, Firebase (FCM) for push. Redis + Celery are optional: nothing
+depends on a worker (see section 8).
 
 ---
 
@@ -59,7 +64,7 @@ No Redis, S3, Razorpay or Firebase account is needed to start. Each one switches
 
 ```powershell
 python scripts/test_all.py            # every batch, one summary
-python scripts/test_batch_5.py        # or one batch
+python scripts/test_batch_6.py        # or one batch
 ```
 
 Each script creates its own `test_<DB_NAME>` database and deletes it at the end. Your data is not touched.
@@ -72,21 +77,25 @@ Razorpay and S3 are faked in tests, so no keys or internet are needed.
 | test_batch_3.py | event requests, matching, leads, connect, confirm, job done |
 | test_batch_4.py | Razorpay order/verify/webhook, invoices, notifications, reminders, Celery |
 | test_batch_5.py | dashboard, reports, CSV, Swagger, security checks, one full end-to-end flow |
+| test_batch_6.py | no-worker delivery + housekeeping, notification delete, auto-complete, reviews, support tickets, new reports, supplier dashboard |
 
 ## 3. Project layout
 
 ```
-config/          settings (all from .env), urls, celery app, Swagger schema, health check
+config/          settings (all from .env), urls, housekeeping (time-based jobs without a worker),
+                 optional celery app, Swagger schema, health check
 common/          only: storage/s3.py (file storage), permissions.py (roles), exceptions.py (error format)
 accounts/        users, login (JWT), OTP, profiles, profile photo, supplier KYC, admin user/supplier review
 events/          catalog: categories, event types, cities
 subscriptions/   plans, supplier subscriptions, reminders, expiry
 listings/        supplier listings, photos/videos, admin approval, public browse
-event_requests/  customer requests, admin inbox, leads, connections
+event_requests/  customer requests, admin inbox, leads, connections, auto-complete, supplier dashboard
 payments/        Razorpay orders, verify, webhook, invoices (all Razorpay code in payments/razorpay.py)
-notifications/   in-app bell, email, Firebase push, broadcast
-adminpanel/      audit log, dashboard, reports, CSV exports
-scripts/         test_batch_1..5.py, test_all.py
+notifications/   in-app bell, email, Firebase push (Android, iOS, web), broadcast, delete
+reviews/         customer ratings + "was it delivered?" check, supplier replies, admin hide
+support/         help tickets for customers and suppliers, admin inbox
+adminpanel/      audit log, admin dashboard (+ graphs), ALL admin reports, reports list, CSV exports
+scripts/         test_batch_1..6.py, test_all.py
 docker/          gunicorn, nginx, entrypoint      (+ Dockerfile, docker-compose.yml at the root)
 ```
 
@@ -131,21 +140,81 @@ No model or view changes.
 Whichever of verify and the webhook arrives first activates the plan. The other changes nothing.
 See `.env.example` for the keys and the webhook setup, and `payments/ui_instructions/` for the app flow.
 
-## 7. Background jobs (Redis is optional)
+## 7. Firebase push notifications (Android, iOS, web)
 
-| Job | Command (no Redis) | Celery beat (with Redis) |
-|---|---|---|
-| Expire unanswered leads | `python manage.py expire_leads` hourly | hourly |
-| Expire finished plans + notify | `python manage.py expire_subscriptions` daily | 00:10 |
-| Plan ending reminders (7/3/1 days) | `python manage.py send_subscription_reminders` daily | 09:00 |
-| Expire unpaid payment orders | `python manage.py expire_payment_orders` daily | 01:00 |
+Every notification is saved in the database (the bell in each app). Push is an extra copy sent
+to the user's phones / browsers through Firebase Cloud Messaging. Push is off until step 3 is done;
+everything else works without it.
 
-- **Without Redis** (`REDIS_URL` empty): emails and push are sent inside the request.
-  Put the commands above in Windows Task Scheduler or cron. They are safe to run more than once.
-- **With Redis**: set `REDIS_URL`, then run `celery -A config worker -l info` (add `--pool=solo` on Windows)
-  and `celery -A config beat -l info`. Rate limits are then shared across servers too.
+**1. Create the Firebase project** (once): https://console.firebase.google.com → Add project.
 
-## 8. Deploy with Docker (one Linux server)
+**2. Add your apps** in Project settings → General → Your apps:
+- **Android**: package name of the app → download `google-services.json` into the Android app.
+- **iOS**: bundle id → download `GoogleService-Info.plist` into the iOS app. Then
+  Project settings → Cloud Messaging → Apple app configuration → upload your **APNs auth key**
+  (.p8 from developer.apple.com → Keys). Without it iOS gets no push.
+- **Web** (admin panel and any web app): register a web app → copy the `firebaseConfig` into the
+  web app. Then Project settings → Cloud Messaging → Web Push certificates → **Generate key pair**:
+  that is the VAPID key the web app passes to `getToken()`. The site needs HTTPS (localhost is fine)
+  and a `firebase-messaging-sw.js` service worker at the site root.
+
+**3. Give the server its key**
+- Project settings → Service accounts → **Generate new private key** → a JSON file downloads.
+- Keep it out of Git. Put it on the server, e.g. `secrets/firebase.json` in the project folder
+  (`secrets/` is git-ignored), and set in `.env`:
+  ```
+  FCM_CREDENTIALS_FILE=C:\path\to\event\secrets\firebase.json     (Windows)
+  FCM_CREDENTIALS_FILE=/app/secrets/firebase.json                    (Docker: ./secrets is mounted)
+  ```
+- `firebase-admin` is already in requirements.txt. Restart the server.
+
+**4. In each app** (customer, supplier, admin panel):
+- After login, and whenever Firebase gives a new token:
+  `POST {role}/notifications/devices/register/ {"token", "platform": "ANDROID|IOS|WEB"}`
+- On logout, before deleting the JWT: `POST {role}/notifications/devices/unregister/ {"token"}`
+- When a push is tapped, open the screen from `data.kind` + the ids in `data`
+  (lists are in `notifications/ui_instructions/*.txt`).
+
+**5. Test it**: log in on a phone, then send `POST admin/notifications/broadcast/` from the admin panel.
+
+What gets a push: supplier approval, listing approval, new lead, connection, payment, plan reminders /
+expiry, request status, "please review", new review, help ticket replies, announcements; admins get
+new requests, lead answers and new / answered tickets. Uninstalled apps are removed automatically.
+
+## 8. Time-based work without any worker
+
+Nothing depends on Redis, Celery, cron or a worker. If a worker crashes or is never started,
+the app is still correct:
+
+- **Email and push** are sent straight after the change is saved, in the same process.
+  A failed send never breaks the API. It is retried up to 3 times within 2 days.
+- **Rules are checked when data is read**: an expired lead cannot be answered, an ended plan does
+  not count, a request whose event date has passed is closed the moment someone opens it.
+- **Housekeeping** brings saved statuses up to date (`config/housekeeping.py`):
+
+| Job | What it does |
+|---|---|
+| expire_leads | unanswered leads past their time → EXPIRED |
+| expire_subscriptions | ended plans → EXPIRED + "plan ended" notification |
+| subscription_reminders | "plan ends in 7 / 3 / 1 days", each once |
+| expire_payment_orders | unpaid orders older than 24 h → EXPIRED |
+| close_past_requests | day after the event: connected → COMPLETED (+ review request), else CANCELLED |
+| close_resolved_tickets | RESOLVED tickets with no reply for 7 days → CLOSED |
+| retry_notifications | failed / pending email and push |
+
+  It runs by itself on normal API traffic, at most once every `HOUSEKEEPING_MINUTES` (default 10),
+  and for one user when they open their app (bell / dashboard). Every job is safe to run again
+  or in two processes at once, and handles a limited number of rows per run.
+
+Optional extras (not needed):
+- `python manage.py run_housekeeping` from Windows Task Scheduler / cron, e.g. every 15 minutes,
+  if you want the jobs on a fixed clock even at night when nobody uses the app.
+- The old commands (`expire_leads`, `expire_subscriptions`, `send_subscription_reminders`,
+  `expire_payment_orders`) still work.
+- With `REDIS_URL` set, Redis is used for the cache and shared rate limits. A Celery worker / beat
+  can still run the old scheduled tasks, but nothing waits for them.
+
+## 9. Deploy with Docker (one Linux server)
 
 ```bash
 cp .env.example .env
@@ -164,7 +233,8 @@ curl http://localhost/api/v1/health/
 ```
 
 `docker-compose.yml` runs MySQL 8.4, Redis, `web` (gunicorn, runs migrations on start), `worker`,
-`beat` and `nginx` on port 80.
+`beat` and `nginx` on port 80. `worker` and `beat` are optional and can be removed (section 8).
+For push, put the Firebase key at `./secrets/firebase.json` (section 7).
 
 - **HTTPS:** put the server behind a load balancer or Cloudflare that handles TLS, or add certbot to nginx.
   While you only have plain http, set `DJANGO_SECURE_SSL_REDIRECT=false`.
@@ -172,7 +242,7 @@ curl http://localhost/api/v1/health/
 - **Logs:** `docker compose logs -f web worker`
 - **Updates:** `git pull && docker compose up -d --build`. Migrations run automatically.
 
-## 9. Production checklist
+## 10. Production checklist
 
 - [ ] `DJANGO_DEBUG=false`, strong `DJANGO_SECRET_KEY`, real `DJANGO_ALLOWED_HOSTS`
 - [ ] `CORS_ALLOW_ALL_ORIGINS=false` and `CORS_ALLOWED_ORIGINS` set to your web apps
@@ -181,6 +251,7 @@ curl http://localhost/api/v1/health/
 - [ ] Private S3 bucket (Block Public Access on), IAM user limited to that bucket
 - [ ] Razorpay **live** keys and webhook secret, and the webhook URL added in the dashboard
 - [ ] `API_DOCS_ENABLED=false` (or protect `/api/docs/`)
-- [ ] Redis + worker + beat running, or the 4 commands scheduled
+- [ ] Firebase key in `FCM_CREDENTIALS_FILE` (outside Git), APNs key uploaded for iOS, VAPID key in the web apps
+- [ ] Optional: `python manage.py run_housekeeping` every 15 minutes (the app also runs it by itself)
 - [ ] Database backups (e.g. a daily `mysqldump`, or managed RDS snapshots)
 - [ ] `python manage.py check --deploy` shows no issues

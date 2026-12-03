@@ -12,6 +12,9 @@ PURPOSE
     request.status     our team moved the request (data: request_id, status)
     request.connected  a supplier was connected (data: request_id, connection_id)
     announcement       message from our team
+    review.request     your event is done, please rate the supplier(s) (data: request_id)
+    ticket.reply       our team answered your help ticket (data: ticket_id, status)
+    ticket.status      your help ticket changed status (data: ticket_id, status)
   Use "kind" + "data" to open the right screen when tapped.
 
 1. BELL BADGE
@@ -26,6 +29,10 @@ PURPOSE
 3. MARK READ
    POST /customer/notifications/mark-read/  {"ids": [1, 2]}   or   {"all": true}
    -> {"marked", "unread_count"}
+
+3b. DELETE
+   POST /customer/notifications/delete/  {"ids": [1, 2]}   or   {"all": true}   (only your own)
+   -> {"deleted", "unread_count"}
 
 4. PUSH (Firebase)
    After login and when Firebase gives a new token:

@@ -15,6 +15,8 @@ PURPOSE
     lead.connected                                        customer contact unlocked (data: lead_id, connection_id)
     payment.success                                       (data: payment_id, subscription_id)
     subscription.activated / subscription.reminder / subscription.expired   (data: subscription_id)
+    review.new                                            a customer reviewed you (data: review_id)
+    ticket.reply / ticket.status                          our team answered / updated your help ticket (data: ticket_id)
     announcement                                          message from our team
   Use "kind" + "data" to open the right screen when tapped.
 
@@ -30,6 +32,10 @@ PURPOSE
 3. MARK READ
    POST /supplier/notifications/mark-read/  {"ids": [1, 2]}   or   {"all": true}
    -> {"marked", "unread_count"}
+
+3b. DELETE
+   POST /supplier/notifications/delete/  {"ids": [1, 2]}   or   {"all": true}   (only your own)
+   -> {"deleted", "unread_count"}
 
 4. PUSH (Firebase)
    After login and when Firebase gives a new token:

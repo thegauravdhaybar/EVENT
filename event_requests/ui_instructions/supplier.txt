@@ -38,6 +38,25 @@ LEAD STATUS
    Accept and quote need a running subscription (400 "Your subscription has ended...").
    Decline always works.
 
-4. AFTER THE EVENT
+4. AFTER THE EVENT (optional)
    POST /supplier/leads/mark-done/  {"id"}
    Only when connected (else 409) and the customer has CONFIRMED (else 400).
+   You do NOT have to tap it: the request completes by itself the day after the event date,
+   and the customer is asked to review you. Marking done only records the time.
+
+5. HOME SCREEN (dashboard)
+   GET /supplier/dashboard/
+   -> {"profile": {"business_name", "approval_status"},
+       "subscription": {"has_active_plan", "plan_name", "expires_at", "days_left",
+                        "listings_used", "listings_limit"},
+       "cards": {"new_leads", "leads_this_month", "won_this_month",
+                 "answer_rate_percent_90_days", "avg_response_hours_90_days" (null if none),
+                 "connections_this_month", "upcoming_jobs", "completed_jobs",
+                 "rating_average" (null if none), "rating_count",
+                 "live_listings", "listings_waiting_approval", "open_tickets"},
+       "upcoming_events": [{"connection_id", "lead_id", "request_id", "event_date", "event_type",
+                            "city", "service"}],   next 5, soonest first (tap -> lead page with lead_id)
+       "trends": [{"month": "2026-07", "leads", "won", "connections"}],   6 rows, oldest first (graph)
+       "by_listing": [{"listing_id", "title", "status", "is_live", "leads", "won", "connections"}]}
+   won = leads you accepted or quoted. Show "new_leads" as a badge on the Leads tab.
+   Call it when the app opens: due plan reminders are also created then.

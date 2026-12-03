@@ -2,7 +2,8 @@
 In-app notifications (the bell icon) and mobile push device tokens.
 
 Every notification is saved here first. Email and push are extra copies sent
-in the background (notifications/tasks.py).
+straight after the save (no worker needed). If a send fails, the row remembers
+it (email_wanted / push_wanted with no *_sent_at) and housekeeping tries again.
 """
 from django.conf import settings
 from django.db import models
@@ -18,8 +19,12 @@ class Notification(models.Model):
     data = models.JSONField(default=dict, blank=True)
     is_read = models.BooleanField(default=False)
     read_at = models.DateTimeField(null=True, blank=True)
+    # Which copies should go out, when they did, and how many times we tried.
+    email_wanted = models.BooleanField(default=False)
+    push_wanted = models.BooleanField(default=False)
     email_sent_at = models.DateTimeField(null=True, blank=True)
     push_sent_at = models.DateTimeField(null=True, blank=True)
+    delivery_attempts = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

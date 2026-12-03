@@ -1,0 +1,41 @@
+REVIEWS - CUSTOMER APP (#C)
+===========================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (customer account; browse works without login)
+
+PURPOSE
+  After the event the customer rates each connected supplier (1-5 stars) and answers
+  "Was it delivered?". Nobody has to mark the event done: the request completes by itself
+  the day after the event date, and the customer gets one notification
+  kind "review.request" (data: request_id). Open this screen when it is tapped.
+  Answering "No" opens a help ticket for our team at once (you see it under Help).
+
+1. REVIEWS SCREEN ("Rate your suppliers" + "My reviews")
+   POST /customer/reviews/search/  {"page": 1, "page_size": 20}
+   -> {"to_review": [{"connection_id", "request_id", "event_type", "event_date", "service",
+                      "supplier_id", "business_name", "listing_id", "listing_title"}],
+       "count", "page", "page_size", "total_pages",
+       "results": [{"id", "rating", "comment", "customer_name", "service", "event_type",
+                    "listing_id", "listing_title", "supplier_id", "business_name", "request_id",
+                    "connection_id", "delivered", "supplier_reply", "replied_at", "created_at"}]}
+   "to_review" = suppliers you can still rate (up to REVIEW_WINDOW_DAYS, default 60, after the event).
+   Show it on top; show a badge on the Reviews tab with its length.
+
+2. WRITE A REVIEW
+   POST /customer/reviews/create/
+     {"connection_id"*, "rating"* 1-5, "comment" (max 2000), "delivered"* true|false}
+   delivered=false needs a comment ("Please tell us what went wrong.").
+   201 -> the review + "ticket_id" (a number when delivered=false, else null).
+   400 when: the event is not completed yet, already reviewed, too late, not your supplier.
+   Suggested UI: stars, a Yes/No "Was everything delivered?" switch, a comment box.
+   On "No" show: "Sorry! Our team will contact you. Ticket #<ticket_id>".
+
+3. PUBLIC REVIEWS (listing detail page, works before login)
+   POST /browse/reviews/search/  {"listing_id"} or {"supplier_id"}, "page", "page_size"
+   -> {"summary": {"average" (null if none), "count", "stars": {"5", "4", "3", "2", "1"}},
+       "count", ..., "results": [{"id", "rating", "comment", "customer_name" ("Priya S."),
+                                  "service", "event_type", "listing_id", "listing_title",
+                                  "supplier_reply", "replied_at", "created_at"}]}
+   Reviews belong to the supplier, so every listing of a supplier shows the same reviews.
+   Draw "stars" as 5 bars (5★ ... 1★).

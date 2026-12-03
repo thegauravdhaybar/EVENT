@@ -1,5 +1,6 @@
 """
 Admin panel APIs (admin only): audit log, dashboard, reports, CSV exports.
+Every admin report and the dashboard live here (no other app has admin reports).
 
 #A = admin
 """
@@ -62,7 +63,7 @@ class AuditLogSearchAPIView(APIView):
 # ===========================================================================
 
 class DashboardAPIView(APIView):
-    """#A  GET /api/v1/admin/dashboard/  -> to-do counts, users, listings, requests, revenue."""
+    """#A  GET /api/v1/admin/dashboard/  -> to-do counts, users, listings, requests, revenue, tickets, reviews, trends."""
 
     permission_classes = [IsAdmin]
 
@@ -91,6 +92,39 @@ class RequestsReportAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         return Response(reports.requests_report(date_from=data.get("date_from"), date_to=data.get("date_to")))
+
+
+class ReportListAPIView(APIView):
+    """#A  GET /api/v1/admin/reports/list/  -> the reports the Reports page can show, with their filters."""
+
+    permission_classes = [IsAdmin]
+
+    def get(self, request):
+        return Response({"results": reports.REPORTS})
+
+
+class ReviewsReportAPIView(APIView):
+    """#A  POST /api/v1/admin/reports/reviews/  {"date_from", "date_to"}  -> ratings + delivery check"""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = DateRangeInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        return Response(reports.reviews_report(date_from=data.get("date_from"), date_to=data.get("date_to")))
+
+
+class SupportReportAPIView(APIView):
+    """#A  POST /api/v1/admin/reports/support/  {"date_from", "date_to"}  -> help tickets"""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        serializer = DateRangeInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        return Response(reports.support_report(date_from=data.get("date_from"), date_to=data.get("date_to")))
 
 
 class SupplierReportAPIView(APIView):

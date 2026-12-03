@@ -1,0 +1,22 @@
+REVIEWS - SUPPLIER APP (#S)
+===========================
+
+Base URL: https://<your-domain>/api/v1
+Send: Authorization: Bearer <access token>  (supplier account)
+
+PURPOSE
+  Customers rate you after the event. Your average rating shows on all your listings.
+  You get a notification kind "review.new" (data: review_id) for each new review.
+
+1. MY REVIEWS
+   POST /supplier/reviews/search/  {"rating" (1-5, optional), "page", "page_size"}
+   -> {"summary": {"average", "count", "stars": {"5", "4", "3", "2", "1"}},
+       "count", ..., "results": [{"id", "rating", "comment", "customer_name", "service",
+                                  "event_type", "listing_id", "listing_title", "request_id",
+                                  "delivered", "is_hidden", "supplier_reply", "replied_at", "created_at"}]}
+   is_hidden = our team hid it (abusive / fake). Hidden reviews do not count in your rating.
+   delivered=false = the customer said the service was not delivered; our team will contact you.
+
+2. REPLY (shown publicly under the review)
+   POST /supplier/reviews/reply/  {"id", "reply"* (max 2000)}
+   Sending again replaces your reply.
