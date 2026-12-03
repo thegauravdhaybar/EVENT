@@ -48,7 +48,7 @@ GRANT ALL PRIVILEGES ON test_event_db.* TO 'event_user'@'localhost';
 ```powershell
 python manage.py migrate
 python manage.py createsuperuser      # your admin login for the admin panel
-python manage.py seed_catalog         # starter categories, event types, cities
+python manage.py seed_catalog         # starter categories, event types, all 36 states, a few cities
 python manage.py seed_plans           # starter supplier plans
 python manage.py runserver
 ```
@@ -64,7 +64,7 @@ No Redis, S3, Razorpay or Firebase account is needed to start. Each one switches
 
 ```powershell
 python scripts/test_all.py            # every batch, one summary
-python scripts/test_batch_6.py        # or one batch
+python scripts/test_batch_7.py        # or one batch
 ```
 
 Each script creates its own `test_<DB_NAME>` database and deletes it at the end. Your data is not touched.
@@ -78,6 +78,7 @@ Razorpay and S3 are faked in tests, so no keys or internet are needed.
 | test_batch_4.py | Razorpay order/verify/webhook, invoices, notifications, reminders, Celery |
 | test_batch_5.py | dashboard, reports, CSV, Swagger, security checks, one full end-to-end flow |
 | test_batch_6.py | no-worker delivery + housekeeping, notification delete, auto-complete, reviews, support tickets, new reports, supplier dashboard |
+| test_batch_7.py | location master: states, cities, pincodes, bulk insert + CSV upload + sample, venue address, profile city + pincode, site-wide state/city filter |
 
 ## 3. Project layout
 
@@ -86,7 +87,7 @@ config/          settings (all from .env), urls, housekeeping (time-based jobs w
                  optional celery app, Swagger schema, health check
 common/          only: storage/s3.py (file storage), permissions.py (roles), exceptions.py (error format)
 accounts/        users, login (JWT), OTP, profiles, profile photo, supplier KYC, admin user/supplier review
-events/          catalog: categories, event types, cities
+events/          catalog: categories, event types, location master (states -> cities -> pincodes), bulk / CSV import
 subscriptions/   plans, supplier subscriptions, reminders, expiry
 listings/        supplier listings, photos/videos, admin approval, public browse
 event_requests/  customer requests, admin inbox, leads, connections, auto-complete, supplier dashboard
@@ -95,7 +96,7 @@ notifications/   in-app bell, email, Firebase push (Android, iOS, web), broadcas
 reviews/         customer ratings + "was it delivered?" check, supplier replies, admin hide
 support/         help tickets for customers and suppliers, admin inbox
 adminpanel/      audit log, admin dashboard (+ graphs), ALL admin reports, reports list, CSV exports
-scripts/         test_batch_1..6.py, test_all.py
+scripts/         test_batch_1..7.py, test_all.py
 docker/          gunicorn, nginx, entrypoint      (+ Dockerfile, docker-compose.yml at the root)
 ```
 
@@ -255,3 +256,23 @@ For push, put the Firebase key at `./secrets/firebase.json` (section 7).
 - [ ] Optional: `python manage.py run_housekeeping` every 15 minutes (the app also runs it by itself)
 - [ ] Database backups (e.g. a daily `mysqldump`, or managed RDS snapshots)
 - [ ] `python manage.py check --deploy` shows no issues
+
+## 11. Location master (states, cities, pincodes)
+
+- `State` (name, code e.g. MH, GST code e.g. 27) -> `City` -> `Pincode` (6 digits + area name), all in `events`.
+  Rules and bulk import code: `events/locations.py`.
+- `python manage.py seed_catalog` adds all 36 states / UTs with GST codes (safe to re-run).
+- Load cities and pincodes from the admin panel: download the sample CSV
+  (`GET admin/catalog/<states|cities|pincodes>/csv-sample/`), fill it, upload it
+  (`POST .../csv-upload/`, or JSON rows to `.../bulk-insert/`). Rows are added or updated; any error
+  means nothing is saved and every bad row is listed. `dry_run=true` only checks. Up to 25,000 rows per file.
+  Order: states, then cities, then pincodes.
+- Dropdowns for apps and the website (no login): `GET catalog/states/`, `POST catalog/cities/search/ {"state_id"}`,
+  `POST catalog/pincodes/lookup/ {"pincode"}`.
+- **Site-wide location filter:** browse and list APIs accept `state_id` and `city_id` in the body
+  (browse categories / listing search / listing detail "similar", customer requests, supplier leads,
+  admin requests / listings / suppliers). A city outside the given state is a 400.
+- Event requests have `venue` (place name), `venue_address`, `landmark` and `venue_pincode` (required to submit).
+  Customer and supplier profiles have `city_id` (from the master) and `pincode` (required for suppliers).
+- Pincode check: always 6 digits; when the master knows the pincode it must belong to the chosen city.
+  `PINCODE_STRICT=true` also refuses pincodes that are not in the master (switch on once the full list is loaded).

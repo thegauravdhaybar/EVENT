@@ -117,6 +117,8 @@ def submit_request(event_request, user):
     require_draft(event_request)
     if event_request.event_date <= timezone.localdate():
         raise error("Event date must be in the future.", "event_date")
+    if not event_request.venue_pincode:
+        raise error("Add the venue pincode before submitting.", "venue_pincode")
     if not event_request.items.exists():
         raise error("Add at least one service before submitting.")
     change_status(event_request, Status.SUBMITTED, user=user)

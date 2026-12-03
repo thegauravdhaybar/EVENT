@@ -49,7 +49,7 @@ from adminpanel.models import AuditLog  # noqa: E402
 from common.permissions import IsAdmin, IsCustomer, IsSupplier  # noqa: E402
 from config import housekeeping  # noqa: E402
 from event_requests.models import Connection, EventRequest, Lead, RequestStatusHistory  # noqa: E402
-from events.models import Category, City, EventType  # noqa: E402
+from events.models import Category, City, EventType, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from notifications.models import DeviceToken, Notification  # noqa: E402
 from notifications.services import notify, notify_admins, retry_unsent  # noqa: E402
@@ -77,6 +77,11 @@ LOCAL_STORAGE = {
 # Helpers
 # ---------------------------------------------------------------------------
 
+
+def get_state(code="MH", name="Maharashtra", gst_code="27"):
+    """Batch 7: a city belongs to a State row (location master)."""
+    return State.objects.get_or_create(code=code, defaults={"name": name, "gst_code": gst_code})[0]
+
 def make_user(email, role=User.Role.CUSTOMER, **extra):
     return User.objects.create_user(email=email, password=PASSWORD, role=role, **extra)
 
@@ -94,7 +99,7 @@ def make_customer(email="customer@test.com"):
 def make_supplier(email="photo@test.com", name="Shree Photo", with_plan=True):
     user = make_user(email, role=User.Role.SUPPLIER, phone="+919822222222")
     profile = SupplierProfile.objects.create(
-        user=user, business_name=name, city="Pune", approval_status=SupplierProfile.ApprovalStatus.APPROVED,
+        user=user, business_name=name, approval_status=SupplierProfile.ApprovalStatus.APPROVED,
     )
     if with_plan:
         plan = SubscriptionPlan.objects.create(
@@ -123,7 +128,7 @@ class BaseTest(TestCase):
         self.photography = Category.objects.create(name="Photography")
         self.catering = Category.objects.create(name="Catering")
         self.marriage = EventType.objects.create(name="Marriage")
-        self.pune = City.objects.create(name="Pune", state="Maharashtra")
+        self.pune = City.objects.create(name="Pune", state=get_state())
 
         self.admin_user = make_admin()
         self.customer_user = make_customer()

@@ -18,6 +18,7 @@ from accounts.models import SupplierProfile
 from adminpanel.services import log_action
 from notifications.services import notify
 from common.permissions import IsAdmin, IsSupplier
+from events.locations import filter_by_location
 from events.models import Category
 
 from reviews.services import with_supplier_rating
@@ -28,6 +29,8 @@ from .serializers import (
     AdminListingCardSerializer,
     AdminListingDetailSerializer,
     AdminListingSearchInputSerializer,
+    BrowseDetailInputSerializer,
+    BrowseLocationInputSerializer,
     BrowseSearchInputSerializer,
     IdInputSerializer,
     ListingCardSerializer,
@@ -332,8 +335,7 @@ class AdminListingSearchAPIView(APIView):
             listings = listings.filter(supplier_id=filters["supplier_id"])
         if filters.get("category_id"):
             listings = listings.filter(category_id=filters["category_id"])
-        if filters.get("city_id"):
-            listings = listings.filter(cities__id=filters["city_id"])
+        listings = filter_by_location(listings, filters, "cities")
         if filters.get("search"):
             text = filters["search"]
             listings = listings.filter(Q(title__icontains=text) | Q(supplier__business_name__icontains=text))
@@ -414,13 +416,25 @@ class AdminListingRejectAPIView(APIView):
 # ===========================================================================
 
 class BrowseCategoryListAPIView(APIView):
-    """#C  GET /api/v1/browse/categories/  -> active categories with the number of visible listings."""
+    """
+    #C  GET  /api/v1/browse/categories/  -> active categories with the number of visible listings.
+    #C  POST /api/v1/browse/categories/  {"state_id"?, "city_id"?}  -> same, counting only listings
+        that serve the chosen city (or any city of the chosen state).
+    """
 
     authentication_classes = []
     permission_classes = [AllowAny]
 
     def get(self, request):
-        visible_ids = services.visible_listings().values("id")
+        return self.categories({})
+
+    def post(self, request):
+        serializer = BrowseLocationInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self.categories(serializer.validated_data)
+
+    def categories(self, filters):
+        visible_ids = filter_by_location(services.visible_listings(), filters, "cities").values("id")
         categories = Category.objects.filter(is_active=True).annotate(
             listing_count=Count("listings", filter=Q(listings__id__in=visible_ids))
         )
@@ -438,7 +452,7 @@ class BrowseCategoryListAPIView(APIView):
 class BrowseListingSearchAPIView(APIView):
     """
     #C  POST /api/v1/browse/listings/search/
-        {"category_id", "city_id", "event_type_id", "min_price", "max_price",
+        {"category_id", "state_id", "city_id", "event_type_id", "min_price", "max_price",
          "search", "sort": "newest|price_low|price_high", "page", "page_size"}  (all optional)
     """
 
@@ -450,11 +464,10 @@ class BrowseListingSearchAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
 
-        listings = services.visible_listings().select_related("category", "supplier").prefetch_related("media")
+        listings = services.visible_listings().select_related("category", "supplier__city").prefetch_related("media")
         if filters.get("category_id"):
             listings = listings.filter(category_id=filters["category_id"])
-        if filters.get("city_id"):
-            listings = listings.filter(cities__id=filters["city_id"])
+        listings = filter_by_location(listings, filters, "cities")
         if filters.get("event_type_id"):
             listings = listings.filter(event_types__id=filters["event_type_id"])
         if filters.get("min_price") is not None:
@@ -473,19 +486,37 @@ class BrowseListingSearchAPIView(APIView):
 
 
 class BrowseListingDetailAPIView(APIView):
-    """#C  POST /api/v1/browse/listings/detail/  {"id"}  -> 404 if the listing is not visible."""
+    """
+    #C  POST /api/v1/browse/listings/detail/  {"id", "state_id"?, "city_id"?}  -> 404 if the listing is not visible.
+    "similar" = up to 6 other live listings in the same category, in the chosen city / state when sent.
+    """
 
     authentication_classes = []
     permission_classes = [AllowAny]
 
     def post(self, request):
-        serializer = IdInputSerializer(data=request.data)
+        serializer = BrowseDetailInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        filters = serializer.validated_data
 
         listing = get_object_or_404(
             with_supplier_rating(services.visible_listings())
-            .select_related("category", "supplier__user")
-            .prefetch_related("media", "event_types", "cities"),
-            pk=serializer.validated_data["id"],
+            .select_related("category", "supplier__user", "supplier__city__state")
+            .prefetch_related("media", "event_types", "cities__state"),
+            pk=filters["id"],
         )
-        return Response(PublicListingDetailSerializer(listing, context={"request": request}).data)
+        similar_ids = (
+            filter_by_location(services.visible_listings(), filters, "cities")
+            .filter(category_id=listing.category_id)
+            .exclude(pk=listing.pk)
+            .order_by("-created_at", "-id")
+            .values_list("id", flat=True)
+            .distinct()[:6]
+        )
+        similar = with_supplier_rating(
+            services.visible_listings().filter(pk__in=list(similar_ids))
+            .select_related("category", "supplier__city").prefetch_related("media")
+            .order_by("-created_at", "-id")
+        )
+        context = {"request": request, "similar": similar}
+        return Response(PublicListingDetailSerializer(listing, context=context).data)

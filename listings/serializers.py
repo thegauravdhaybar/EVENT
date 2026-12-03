@@ -2,7 +2,9 @@
 from rest_framework import serializers
 
 from common.storage.s3 import file_url
+from events.locations import LocationFilterInputSerializer
 from events.models import Category, City, EventType
+from events.serializers import CitySerializer as EventsCitySerializer
 
 from .models import Listing
 
@@ -33,8 +35,7 @@ class NamedItemSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
 
 
-class CitySerializer(NamedItemSerializer):
-    state = serializers.CharField(read_only=True)
+CitySerializer = EventsCitySerializer  # {id, name, state, state_id, state_code}
 
 
 class ListingCardSerializer(serializers.Serializer):
@@ -87,7 +88,8 @@ class PublicSupplierSerializer(serializers.Serializer):
 
     id = serializers.IntegerField(read_only=True)
     business_name = serializers.CharField(read_only=True)
-    city = serializers.CharField(read_only=True)
+    city = serializers.CharField(source="city.name", read_only=True, default="")
+    state = serializers.CharField(source="city.state.name", read_only=True, default="")
     about = serializers.CharField(read_only=True)
     photo = serializers.SerializerMethodField()
     photo_url = serializers.SerializerMethodField()
@@ -106,7 +108,7 @@ class PublicListingCardSerializer(serializers.Serializer):
     price = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     price_unit = serializers.CharField(read_only=True)
     business_name = serializers.CharField(source="supplier.business_name", read_only=True)
-    supplier_city = serializers.CharField(source="supplier.city", read_only=True)
+    supplier_city = serializers.CharField(source="supplier.city.name", read_only=True, default="")
     cover = serializers.SerializerMethodField()
     # Stars of the supplier (visible reviews). Filled by reviews.services.with_supplier_rating().
     rating_average = serializers.SerializerMethodField()
@@ -132,6 +134,14 @@ class PublicListingDetailSerializer(PublicListingCardSerializer):
     cities = CitySerializer(many=True, read_only=True)
     media = MediaSerializer(many=True, read_only=True)
     supplier = PublicSupplierSerializer(read_only=True)
+    similar = serializers.SerializerMethodField()
+
+    def get_similar(self, listing):
+        """Up to 6 other live listings in the same category (in the chosen city/state when given)."""
+        similar = self.context.get("similar")
+        if similar is None:
+            return []
+        return PublicListingCardSerializer(similar, many=True, context=self.context).data
 
 
 # ---------------------------------------------------------------------------
@@ -197,11 +207,10 @@ class MediaReorderInputSerializer(serializers.Serializer):
     media_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), min_length=1, max_length=50)
 
 
-class AdminListingSearchInputSerializer(serializers.Serializer):
+class AdminListingSearchInputSerializer(LocationFilterInputSerializer):
     status = serializers.ChoiceField(choices=Listing.Status.choices, required=False)
     supplier_id = serializers.IntegerField(min_value=1, required=False)
     category_id = serializers.IntegerField(min_value=1, required=False)
-    city_id = serializers.IntegerField(min_value=1, required=False)
     search = serializers.CharField(max_length=100, required=False, allow_blank=True)
     page = serializers.IntegerField(required=False, min_value=1, default=1)
     page_size = serializers.IntegerField(required=False, min_value=1, max_value=100, default=20)
@@ -215,12 +224,21 @@ class RequiredReasonInputSerializer(IdInputSerializer):
     reason = serializers.CharField(max_length=1000)
 
 
-class BrowseSearchInputSerializer(serializers.Serializer):
+class BrowseLocationInputSerializer(LocationFilterInputSerializer):
+    """POST browse/categories/ {"state_id"?, "city_id"?} -> counts only listings serving that place."""
+
+
+class BrowseDetailInputSerializer(LocationFilterInputSerializer):
+    """{"id", "state_id"?, "city_id"?}: the place only narrows the "similar" suggestions."""
+
+    id = serializers.IntegerField(min_value=1)
+
+
+class BrowseSearchInputSerializer(LocationFilterInputSerializer):
     class Sort:
         CHOICES = (("newest", "Newest first"), ("price_low", "Price low to high"), ("price_high", "Price high to low"))
 
     category_id = serializers.IntegerField(min_value=1, required=False)
-    city_id = serializers.IntegerField(min_value=1, required=False)
     event_type_id = serializers.IntegerField(min_value=1, required=False)
     min_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
     max_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
@@ -230,6 +248,7 @@ class BrowseSearchInputSerializer(serializers.Serializer):
     page_size = serializers.IntegerField(required=False, min_value=1, max_value=50, default=20)
 
     def validate(self, attrs):
+        attrs = super().validate(attrs)
         low, high = attrs.get("min_price"), attrs.get("max_price")
         if low is not None and high is not None and low > high:
             raise serializers.ValidationError({"max_price": ["max_price must be more than min_price."]})

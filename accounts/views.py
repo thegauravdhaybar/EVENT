@@ -21,6 +21,7 @@ from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from adminpanel.services import log_action
 from notifications.services import notify
 from common.permissions import IsAdmin, IsCustomer, IsSupplier
+from events.locations import filter_by_location
 
 from . import services
 from .models import CustomerProfile, OTPChallenge, SupplierDocument, SupplierProfile, User
@@ -315,13 +316,13 @@ class ResetPasswordAPIView(APIView):
 class CustomerProfileAPIView(APIView):
     """
     #C  GET   /api/v1/customer/profile/  -> my profile
-    #C  PATCH /api/v1/customer/profile/  -> update full_name, city, address
+    #C  PATCH /api/v1/customer/profile/  -> update full_name, city_id, address, pincode
     """
 
     permission_classes = [IsCustomer]
 
     def get_profile(self, request):
-        profile, _ = CustomerProfile.objects.select_related("user").get_or_create(
+        profile, _ = CustomerProfile.objects.select_related("user", "city__state").get_or_create(
             user=request.user
         )
         return profile
@@ -330,10 +331,10 @@ class CustomerProfileAPIView(APIView):
         return Response(CustomerProfileSerializer(self.get_profile(request), context={"request": request}).data)
 
     def patch(self, request):
-        serializer = CustomerProfileInputSerializer(data=request.data, partial=True)
+        profile = self.get_profile(request)
+        serializer = CustomerProfileInputSerializer(profile, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
 
-        profile = self.get_profile(request)
         changes = serializer.validated_data
         for field, value in changes.items():
             setattr(profile, field, value)
@@ -350,7 +351,7 @@ class CustomerProfileAPIView(APIView):
 class SupplierProfileAPIView(APIView):
     """
     #S  GET   /api/v1/supplier/profile/  -> my business profile
-    #S  POST  /api/v1/supplier/profile/  -> create it once (status PENDING)
+    #S  POST  /api/v1/supplier/profile/  -> create it once (status PENDING): business_name, city_id, pincode required
     #S  PATCH /api/v1/supplier/profile/  -> update it
     approval_status is changed only by admin. When a REJECTED supplier edits
     the profile, it goes back to PENDING so admin reviews it again.
@@ -360,7 +361,7 @@ class SupplierProfileAPIView(APIView):
 
     def get_profile(self, request):
         return (
-            SupplierProfile.objects.select_related("user")
+            SupplierProfile.objects.select_related("user", "city__state")
             .filter(user=request.user)
             .first()
         )
@@ -401,7 +402,7 @@ class SupplierProfileAPIView(APIView):
         if profile is None:
             return self.not_found()
 
-        serializer = SupplierProfileInputSerializer(data=request.data, partial=True)
+        serializer = SupplierProfileInputSerializer(profile, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
 
         changes = dict(serializer.validated_data)
@@ -492,11 +493,10 @@ class AdminSupplierSearchAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
 
-        suppliers = SupplierProfile.objects.select_related("user").order_by("-created_at")
+        suppliers = SupplierProfile.objects.select_related("user", "city__state").order_by("-created_at")
         if filters.get("approval_status"):
             suppliers = suppliers.filter(approval_status=filters["approval_status"])
-        if filters.get("city"):
-            suppliers = suppliers.filter(city__iexact=filters["city"])
+        suppliers = filter_by_location(suppliers, filters, "city")
         if filters.get("search"):
             text = filters["search"]
             suppliers = suppliers.filter(

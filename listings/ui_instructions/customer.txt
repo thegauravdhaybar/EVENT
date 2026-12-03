@@ -6,14 +6,19 @@ Browse APIs are public: they work before login (no token needed).
 Ids are never in the URL: send {"id": ...} in the JSON body.
 
 1. HOME: SERVICE TILES
-   GET /browse/categories/
+   GET  /browse/categories/                                  -> all of India
+   POST /browse/categories/  {"state_id", "city_id"}         -> counts for the chosen place
    -> [{"id", "name", "icon", "listing_count"}]
    Hide or grey out tiles with listing_count 0.
+
+   SITE-WIDE LOCATION: the header has a State -> City selector (see events/ui_instructions/customer.txt).
+   Send the chosen state_id / city_id in every browse call on this page. Both optional; city_id
+   is the narrower one; a city outside the chosen state gives 400 errors.city_id.
 
 2. SEARCH / LIST SCREEN
    POST /browse/listings/search/
    Body (all optional):
-     {"category_id": 1, "city_id": 3, "event_type_id": 2,
+     {"category_id": 1, "state_id": 14, "city_id": 3, "event_type_id": 2,
       "min_price": "5000", "max_price": "50000", "search": "candid",
       "sort": "newest" | "price_low" | "price_high",
       "page": 1, "page_size": 20}
@@ -24,10 +29,11 @@ Ids are never in the URL: send {"id": ...} in the JSON body.
    Show cover.file_url as the card image (temporary link; reload the list for fresh links).
 
 3. LISTING DETAIL SCREEN
-   POST /browse/listings/detail/   {"id": 12}
+   POST /browse/listings/detail/   {"id": 12, "state_id", "city_id" (optional: the site-wide location)}
    -> {..., "description", "event_types": [...], "cities": [...],
        "media": [{"id", "media_type": "IMAGE|VIDEO", "file", "file_url", "caption", "is_cover"}],
-       "supplier": {"id", "business_name", "city", "about", "photo", "photo_url"}}
+       "supplier": {"id", "business_name", "city", "state", "about", "photo", "photo_url"},
+       "similar": [ up to 6 listing cards: same category, from the chosen city / state when sent ]}
    Supplier phone/email are NOT shown. Contact is shared after admin connects
    the customer and supplier (batch 3).
    Cards and the detail also have "rating_average" (e.g. 4.3, null when no reviews yet)

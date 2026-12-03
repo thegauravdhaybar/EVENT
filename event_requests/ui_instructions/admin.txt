@@ -21,7 +21,7 @@ FLOW
 
 1. INBOX
    POST /admin/requests/search/
-        {"status", "city_id", "event_type_id", "date_from", "date_to" (event date range, "YYYY-MM-DD"),
+        {"status", "state_id", "city_id", "event_type_id", "date_from", "date_to" (event date range, "YYYY-MM-DD"),
          "assigned_to_id", "unassigned": true, "search" (customer name / email / phone / "#12"),
          "page": 1, "page_size": 20}       all optional; drafts are never shown
    -> {"count", ..., "results": [{"id", "event_type", "event_date", "city", "guest_count", "status",
@@ -45,7 +45,9 @@ FLOW
    POST /admin/requests/notes/add/     {"id", "text"}      internal, customer never sees it
    POST /admin/requests/change-status/ {"id", "status", "note"}  note required for CANCELLED
         Wrong moves give 400 with the reason (e.g. SUBMITTED -> COMPLETED).
-   POST /admin/requests/update/        {"id", "event_date", "venue", "guest_count", "note"*}
+   POST /admin/requests/update/        {"id", "event_date", "venue", "venue_address", "landmark", "venue_pincode",
+                                        "guest_count", "note"*}
+        venue_pincode is checked against the request's city (400 errors.venue_pincode).
         Reschedule / correct details. The note goes to the timeline.
 
 3. FIND SUPPLIERS FOR ONE SERVICE (item)

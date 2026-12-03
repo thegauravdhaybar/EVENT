@@ -28,10 +28,15 @@ Register -> Login -> Create business profile -> Upload KYC -> "Waiting for appro
 3. BUSINESS PROFILE (required before anything else)
    GET  /supplier/profile/
         404 -> show "Create business profile" form.
-        200 -> {"id", "email", "phone", "photo", "photo_url", "business_name", "owner_name", "city", "address",
+        200 -> {"id", "email", "phone", "photo", "photo_url", "business_name", "owner_name",
+                "city", "city_id", "state", "state_id", "state_code", "pincode", "address",
                 "about", "approval_status", "status_reason", "created_at", "updated_at"}
    POST /supplier/profile/
-        Body: {"business_name"*, "city"*, "owner_name", "address", "about"}  (* required)
+        Body: {"business_name"*, "city_id"*, "pincode"*, "owner_name", "address", "about"}  (* required)
+        city_id: State -> City dropdowns (GET /catalog/states/, POST /catalog/cities/search/).
+        pincode: 6 digits; POST /catalog/pincodes/lookup/ can fill state + city from it.
+        A pincode the master knows must belong to the chosen city (400 errors.pincode).
+        The pincode and state appear on GST invoices.
         201 -> profile with approval_status "PENDING".  409 -> already created.
    PATCH /supplier/profile/   Body: any of the fields above.
         If the profile was REJECTED, editing it sends it back to PENDING for review.

@@ -21,10 +21,59 @@ EVENT TYPES
   Same 5 APIs under /admin/catalog/event-types/
   Fields: {"name"*, "icon", "sort_order", "is_active"}
 
-CITIES
-  Same 5 APIs under /admin/catalog/cities/
-  Fields: {"name"*, "state"*, "is_active"}
-  The same city name is allowed in different states.
+LOCATION MASTER: STATES -> CITIES -> PINCODES  (batch 7)
+  Load order for a new setup: states, then cities, then pincodes.
+  "python manage.py seed_catalog" already adds all 36 states / UTs with GST codes.
+
+  STATES
+    Same 5 APIs under /admin/catalog/states/   (list is GET /admin/catalog/states/)
+    Fields: {"name"*, "code"* (GST short code, e.g. MH, saved in capitals), "gst_code" (2 digits, e.g. 27), "is_active"}
+    -> {"id", "name", "code", "gst_code", "is_active", "created_at", "updated_at"}
+    Name and code are unique. Delete gives 409 while the state has cities: hide it instead.
+
+  CITIES
+    Same 5 APIs under /admin/catalog/cities/
+    Fields: {"name"*, "state_id"*, "is_active"}
+    -> {"id", "name", "state", "state_id", "state_code", "is_active", "created_at", "updated_at"}
+    The same city name is allowed in different states.
+    POST /admin/catalog/cities/search/   Body: {"state_id", "search", "is_active" (true/false/null), "page", "page_size" (max 500)}
+         Use this for the Cities screen (the plain GET list returns every city).
+
+  PINCODES
+    POST /admin/catalog/pincodes/search/   Body: {"pincode" (full or first digits, e.g. "411"), "state_id", "city_id",
+                                                   "search" (area name), "is_active", "page", "page_size"}
+    POST /admin/catalog/pincodes/create/   Body: {"code"* (6 digits), "city_id"*, "area_name", "is_active"}
+    POST /admin/catalog/pincodes/detail/   Body: {"id"}
+    POST /admin/catalog/pincodes/update/   Body: {"id", ...changed fields}
+    POST /admin/catalog/pincodes/delete/   Body: {"id"}
+    -> {"id", "pincode", "area_name", "city_id", "city", "state_id", "state", "state_code", "is_active", ...}
+    One pincode can have several areas (post offices). pincode + city + area must be unique.
+
+BULK UPLOAD (states, cities, pincodes) - "Import" button on each screen
+  Replace <kind> with states, cities or pincodes.
+
+  GET  /admin/catalog/<kind>/csv-sample/    -> downloads <kind>-sample.csv (columns + 2 example rows).
+       Show a "Download sample" link next to the upload button.
+  POST /admin/catalog/<kind>/csv-upload/    multipart/form-data: file (.csv, UTF-8, max 10 MB), dry_run (true/false)
+  POST /admin/catalog/<kind>/bulk-insert/   JSON: {"rows": [{...same columns as the CSV...}], "dry_run": false}
+
+  Columns (first row of the CSV, any letter case):
+    states:    name, code, gst_code, is_active
+    cities:    name, state_code, is_active                       (state_code = MH; or a "state" column with the name)
+    pincodes:  pincode, area_name, city, state_code, is_active   (the city must already exist)
+    is_active is optional (empty = true; true/false/yes/no/1/0).
+
+  Rows are ADDED or UPDATED (a state by code, a city by name + state, a pincode by pincode + city + area).
+  Max 25,000 rows per upload.
+
+  Success: 201 {"dry_run": false, "total", "created", "updated", "errors": []}
+  Dry run: 200, same shape, nothing saved. Suggested flow: upload with dry_run=true, show
+           "X new, Y updated", then a "Confirm import" button sends the same file with dry_run=false.
+  Errors:  400 {"message": "3 row(s) have errors. Nothing was saved.",
+                "errors": {"rows": [{"row": 2, "errors": {"state_code": ["State XX not found..."]}}, ...]}}
+           row = line number counted from the first data row (row 1 = the line under the header).
+           If ANY row has an error NOTHING is saved: show the table of errors, let admin fix the file and re-upload.
+  Every real import is in the audit log (action states.bulk / cities.bulk / pincodes.bulk).
 
 Errors: duplicate name -> 400 with errors.name. Missing id -> 400 with errors.id.
 

@@ -37,7 +37,7 @@ from rest_framework.test import APIClient  # noqa: E402
 
 from accounts.models import SupplierProfile, User  # noqa: E402
 from adminpanel.models import AuditLog  # noqa: E402
-from events.models import Category, City, EventType  # noqa: E402
+from events.models import Category, City, EventType, State  # noqa: E402
 from listings.models import Listing, ListingMedia  # noqa: E402
 from subscriptions.models import SubscriptionPlan, SupplierSubscription  # noqa: E402
 from subscriptions.services import activate_subscription  # noqa: E402
@@ -64,6 +64,11 @@ LOCAL_STORAGE = {
 # Helpers
 # ---------------------------------------------------------------------------
 
+
+def get_state(code="MH", name="Maharashtra", gst_code="27"):
+    """Batch 7: a city belongs to a State row (location master)."""
+    return State.objects.get_or_create(code=code, defaults={"name": name, "gst_code": gst_code})[0]
+
 def make_user(email, role=User.Role.CUSTOMER, **extra):
     return User.objects.create_user(email=email, password=PASSWORD, role=role, **extra)
 
@@ -75,7 +80,7 @@ def make_admin(email="admin@test.com"):
 def make_supplier(email="supplier@test.com", status=SupplierProfile.ApprovalStatus.APPROVED, name="Shree Photo"):
     user = make_user(email, role=User.Role.SUPPLIER, phone="+919800000000")
     profile = SupplierProfile.objects.create(
-        user=user, business_name=name, city="Pune", approval_status=status
+        user=user, business_name=name, approval_status=status
     )
     return user, profile
 
@@ -113,8 +118,8 @@ class BaseTest(TestCase):
         self.photography = Category.objects.create(name="Photography")
         self.band = Category.objects.create(name="Band")
         self.marriage = EventType.objects.create(name="Marriage")
-        self.pune = City.objects.create(name="Pune", state="Maharashtra")
-        self.mumbai = City.objects.create(name="Mumbai", state="Maharashtra")
+        self.pune = City.objects.create(name="Pune", state=get_state())
+        self.mumbai = City.objects.create(name="Mumbai", state=get_state())
 
     def create_listing(self, api, **overrides):
         body = {

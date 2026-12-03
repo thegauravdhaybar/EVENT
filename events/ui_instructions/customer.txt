@@ -1,5 +1,5 @@
-CATALOG (events app) - CUSTOMER APP (#C)
-========================================
+CATALOG + LOCATION (events app) - CUSTOMER APP / WEBSITE (#C)
+=============================================================
 
 Base URL: https://<your-domain>/api/v1
 These APIs are public (no token needed). Cache the result for the session.
@@ -13,8 +13,36 @@ These APIs are public (no token needed). Cache the result for the session.
    -> [{"id", "name", "icon", "sort_order"}]
    Use: "What are you planning?" picker (Marriage, Birthday...).
 
-3. GET /catalog/cities/
-   -> [{"id", "name", "state"}]
-   Use: city picker in profile, browse filters and event requests.
+LOCATION DROPDOWNS (batch 7)
+
+3. GET /catalog/states/
+   -> [{"id", "name", "code", "gst_code"}]          first dropdown, A-Z
+
+4. POST /catalog/cities/search/   Body: {"state_id": 14, "search": "pu" (optional), "page": 1, "page_size": 500}
+   -> {"count", "page", "page_size", "total_pages",
+       "results": [{"id", "name", "state", "state_id", "state_code"}]}
+   Second dropdown: cities of the chosen state, A-Z. Call again when the state changes.
+   page_size up to 500 loads a whole state in one call; use "search" for type-ahead.
+
+5. POST /catalog/pincodes/lookup/   Body: {"pincode": "411045"}
+   -> {"pincode", "found": true/false,
+       "results": [{"pincode", "area_name", "city_id", "city", "state_id", "state", "state_code"}]}
+   When the user types a 6-digit pincode, fill state + city for them.
+   found=false is NOT an error: let them pick state + city by hand.
+   Several results = several areas (post offices) for that pincode: show them as a choice.
+   400 if it is not 6 digits starting with 1-9.
+
+   (GET /catalog/cities/ still returns every active city: [{"id", "name", "state", "state_id", "state_code"}].)
+
+SITE-WIDE LOCATION FILTER
+   Put a "State -> City" selector in the header of the website / app. Keep the choice
+   (local storage) and send it as "state_id" and/or "city_id" in EVERY call below:
+     - POST /browse/categories/          {"state_id", "city_id"}  -> category tiles with listing_count for that place
+                                         (GET /browse/categories/ = all of India)
+     - POST /browse/listings/search/     {"state_id", "city_id", ...other filters}
+     - POST /browse/listings/detail/     {"id", "state_id", "city_id"}  -> "similar" listings from that place
+     - POST /customer/requests/search/   {"state_id", "city_id", ...}
+   Both are optional. city_id is the narrower one. If both are sent, the city must be in that
+   state, otherwise 400 errors.city_id. A listing serving several cities of a state is counted once.
 
 Lists are already sorted. Only active items are returned.

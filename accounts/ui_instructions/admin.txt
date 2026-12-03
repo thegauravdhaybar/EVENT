@@ -29,11 +29,12 @@ Search lists use POST with a JSON body (filters + paging) and return:
 2. SUPPLIER APPROVAL SCREEN
    List:   POST /admin/suppliers/search/
            Body (all optional): {"approval_status": "PENDING|APPROVED|REJECTED|BLOCKED",
-                                 "city": "Pune", "search": "name, email or phone",
+                                 "state_id", "city_id", "search": "name, email or phone",
                                  "page": 1, "page_size": 20}
            Tip: default tab = {"approval_status": "PENDING"}.
            results[]: {"id", "user_id", "email", "phone", "is_user_active",
-                       "business_name", "city", "approval_status", "created_at"}
+                       "business_name", "city", "city_id", "state", "state_id", "state_code", "pincode",
+                       "approval_status", "created_at"}
 
    Detail: POST /admin/suppliers/detail/    Body: {"id": 3}
            Profile + "documents": [{"id", "document_type", "original_name", "file", "file_url", ...}]

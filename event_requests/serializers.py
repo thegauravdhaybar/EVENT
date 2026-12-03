@@ -3,6 +3,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from common.storage.s3 import file_url
+from events.locations import LocationFilterInputSerializer, check_pincode
 from events.models import Category, City, EventType
 
 from .models import EventRequest, Lead
@@ -18,7 +19,9 @@ class NamedItemSerializer(serializers.Serializer):
 
 
 class CitySerializer(NamedItemSerializer):
-    state = serializers.CharField(read_only=True)
+    state = serializers.CharField(source="state.name", read_only=True)
+    state_id = serializers.IntegerField(read_only=True)
+    state_code = serializers.CharField(source="state.code", read_only=True)
 
 
 class ListingShortSerializer(serializers.Serializer):
@@ -49,7 +52,8 @@ class SupplierContactSerializer(serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     business_name = serializers.CharField(read_only=True)
     owner_name = serializers.CharField(read_only=True)
-    city = serializers.CharField(read_only=True)
+    city = serializers.CharField(source="city.name", read_only=True, default="")
+    state = serializers.CharField(source="city.state.name", read_only=True, default="")
     email = serializers.EmailField(source="user.email", read_only=True)
     phone = serializers.CharField(source="user.phone", read_only=True)
     photo_url = serializers.SerializerMethodField()
@@ -101,6 +105,9 @@ class RequestCardSerializer(serializers.Serializer):
 
 class RequestDetailSerializer(RequestCardSerializer):
     venue = serializers.CharField(read_only=True)
+    venue_address = serializers.CharField(read_only=True)
+    landmark = serializers.CharField(read_only=True)
+    venue_pincode = serializers.CharField(read_only=True)
     budget = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True, allow_null=True)
     notes = serializers.CharField(read_only=True)
     cancel_reason = serializers.CharField(read_only=True)
@@ -212,6 +219,8 @@ class SupplierLeadCardSerializer(serializers.Serializer):
     event_type = serializers.CharField(source="request_item.request.event_type.name", read_only=True)
     event_date = serializers.DateField(source="request_item.request.event_date", read_only=True)
     city = serializers.CharField(source="request_item.request.city.name", read_only=True)
+    city_id = serializers.IntegerField(source="request_item.request.city_id", read_only=True)
+    state = serializers.CharField(source="request_item.request.city.state.name", read_only=True)
     listing_title = serializers.CharField(source="listing.title", read_only=True, default=None)
     expires_at = serializers.DateTimeField(read_only=True)
     is_expired = serializers.SerializerMethodField()
@@ -226,6 +235,7 @@ class SupplierLeadCardSerializer(serializers.Serializer):
 class SupplierLeadDetailSerializer(SupplierLeadCardSerializer):
     request_id = serializers.IntegerField(source="request_item.request_id", read_only=True)
     venue = serializers.CharField(source="request_item.request.venue", read_only=True)
+    venue_pincode = serializers.CharField(source="request_item.request.venue_pincode", read_only=True)
     guest_count = serializers.IntegerField(source="request_item.request.guest_count", read_only=True)
     request_status = serializers.CharField(source="request_item.request.status", read_only=True)
     quantity = serializers.IntegerField(source="request_item.quantity", read_only=True)
@@ -247,6 +257,9 @@ class SupplierLeadDetailSerializer(SupplierLeadCardSerializer):
             "agreed_price": str(connection.agreed_price) if connection.agreed_price is not None else None,
             "job_done_at": connection.job_done_at,
             "customer": CustomerContactSerializer(lead.request_item.request).data,
+            # The full address is shared only after admin connects.
+            "venue_address": lead.request_item.request.venue_address,
+            "landmark": lead.request_item.request.landmark,
         }
 
 
@@ -270,6 +283,9 @@ class RequestInputSerializer(serializers.Serializer):
     event_date = serializers.DateField()
     city_id = serializers.IntegerField(min_value=1)
     venue = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    venue_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    landmark = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    venue_pincode = serializers.CharField(max_length=6, required=False, allow_blank=True)
     guest_count = serializers.IntegerField(min_value=1, max_value=100000, required=False)
     budget = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True)
     notes = serializers.CharField(max_length=3000, required=False, allow_blank=True)
@@ -289,8 +305,20 @@ class RequestInputSerializer(serializers.Serializer):
             raise serializers.ValidationError("Event date must be in the future.")
         return value
 
+    def validate(self, attrs):
+        """The venue pincode must fit the city (checked when either changes)."""
+        if "venue_pincode" in attrs or ("city_id" in attrs and self.instance is not None):
+            instance = self.instance
+            pincode = attrs.get("venue_pincode", instance.venue_pincode if instance else "")
+            city_id = attrs.get("city_id", instance.city_id if instance else None)
+            city = City.objects.filter(pk=city_id).first() if city_id else None
+            cleaned = check_pincode(pincode, city, field="venue_pincode")
+            if "venue_pincode" in attrs:
+                attrs["venue_pincode"] = cleaned
+        return attrs
 
-class CustomerRequestSearchInputSerializer(PageInputSerializer):
+
+class CustomerRequestSearchInputSerializer(LocationFilterInputSerializer, PageInputSerializer):
     status = serializers.ChoiceField(choices=EventRequest.Status.choices, required=False)
 
 
@@ -318,9 +346,8 @@ class ReasonInputSerializer(IdInputSerializer):
     reason = serializers.CharField(max_length=1000)
 
 
-class AdminRequestSearchInputSerializer(PageInputSerializer):
+class AdminRequestSearchInputSerializer(LocationFilterInputSerializer, PageInputSerializer):
     status = serializers.ChoiceField(choices=EventRequest.Status.choices, required=False)
-    city_id = serializers.IntegerField(min_value=1, required=False)
     event_type_id = serializers.IntegerField(min_value=1, required=False)
     date_from = serializers.DateField(required=False)
     date_to = serializers.DateField(required=False)
@@ -335,6 +362,9 @@ class AdminRequestUpdateInputSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
     event_date = serializers.DateField(required=False)
     venue = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    venue_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    landmark = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    venue_pincode = serializers.CharField(max_length=6, required=False, allow_blank=True)
     guest_count = serializers.IntegerField(min_value=1, max_value=100000, required=False)
     note = serializers.CharField(max_length=1000)
 
@@ -375,7 +405,7 @@ class ConnectInputSerializer(serializers.Serializer):
     platform_fee = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True)
 
 
-class SupplierLeadSearchInputSerializer(PageInputSerializer):
+class SupplierLeadSearchInputSerializer(LocationFilterInputSerializer, PageInputSerializer):
     status = serializers.ChoiceField(choices=Lead.Status.choices, required=False)
 
 

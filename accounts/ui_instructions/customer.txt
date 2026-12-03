@@ -62,10 +62,14 @@ Splash -> (has refresh token?) -> Refresh -> Home
    POST  /auth/me/photo/delete/  Body: {}  -> photo and photo_url become null.
 
 6. MY PROFILE (event planning details)
-   GET   /customer/profile/      -> {"id", "email", "phone", "photo", "photo_url", "full_name", "city",
-                                     "address", "updated_at"}
-   PATCH /customer/profile/      Body: {"full_name", "city", "address"} (any of them)
-   Tip: use GET /catalog/cities/ for the city picker.
+   GET   /customer/profile/      -> {"id", "email", "phone", "photo", "photo_url", "full_name",
+                                     "city", "city_id", "state", "state_id", "state_code", "pincode",
+                                     "address", "updated_at"}     (city/state "" and ids null when not set)
+   PATCH /customer/profile/      Body: {"full_name", "city_id", "address", "pincode"} (any of them)
+         city_id from the State -> City dropdowns (events/ui_instructions/customer.txt);
+         "city_id": null clears it. Pincode is optional; when the master knows it, it must belong
+         to the city (400 errors.pincode "This pincode is in Mumbai, not Pune.").
+   Tip: typing the pincode first? POST /catalog/pincodes/lookup/ fills state + city.
 
 7. CHANGE PASSWORD (settings screen)
    POST /auth/password/change/   Body: {"old_password", "new_password"}

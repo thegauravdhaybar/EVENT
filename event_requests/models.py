@@ -15,6 +15,8 @@ Request status:
 from django.conf import settings
 from django.db import models
 
+from events.models import pincode_validator
+
 
 class EventRequest(models.Model):
     class Status(models.TextChoices):
@@ -34,7 +36,10 @@ class EventRequest(models.Model):
     event_type = models.ForeignKey("events.EventType", on_delete=models.PROTECT, related_name="requests")
     event_date = models.DateField()
     city = models.ForeignKey("events.City", on_delete=models.PROTECT, related_name="requests")
-    venue = models.CharField(max_length=255, blank=True)
+    venue = models.CharField(max_length=255, blank=True)  # place name, e.g. "Royal Banquet Hall"
+    venue_address = models.CharField(max_length=500, blank=True)  # street / area
+    landmark = models.CharField(max_length=150, blank=True)
+    venue_pincode = models.CharField(max_length=6, blank=True, validators=[pincode_validator])  # required at submit
     guest_count = models.PositiveIntegerField(default=0)
     budget = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     notes = models.TextField(blank=True)

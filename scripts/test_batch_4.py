@@ -45,7 +45,7 @@ from rest_framework.test import APIClient  # noqa: E402
 from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
 from adminpanel.models import AuditLog  # noqa: E402
 from event_requests.models import Lead  # noqa: E402
-from events.models import Category, City, EventType  # noqa: E402
+from events.models import Category, City, EventType, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from notifications.models import DeviceToken, Notification  # noqa: E402
 from payments import razorpay  # noqa: E402
@@ -73,6 +73,11 @@ LOCAL_STORAGE = {
 # Helpers
 # ---------------------------------------------------------------------------
 
+
+def get_state(code="MH", name="Maharashtra", gst_code="27"):
+    """Batch 7: a city belongs to a State row (location master)."""
+    return State.objects.get_or_create(code=code, defaults={"name": name, "gst_code": gst_code})[0]
+
 def make_user(email, role=User.Role.CUSTOMER, **extra):
     return User.objects.create_user(email=email, password=PASSWORD, role=role, **extra)
 
@@ -83,7 +88,7 @@ def make_admin(email="admin@test.com"):
 
 def make_supplier(email="supplier@test.com", status=SupplierProfile.ApprovalStatus.APPROVED, name="Shree Photo"):
     user = make_user(email, role=User.Role.SUPPLIER, phone="+919800000000")
-    profile = SupplierProfile.objects.create(user=user, business_name=name, city="Pune", approval_status=status)
+    profile = SupplierProfile.objects.create(user=user, business_name=name, approval_status=status)
     return user, profile
 
 
@@ -518,7 +523,7 @@ class NotificationHookTests(BaseTest):
         activate_subscription(supplier=self.supplier_profile, plan=self.plan, source=SupplierSubscription.Source.MANUAL)
         category = Category.objects.create(name="Photography")
         event_type = EventType.objects.create(name="Marriage")
-        city = City.objects.create(name="Pune", state="Maharashtra")
+        city = City.objects.create(name="Pune", state=get_state())
         listing = Listing.objects.create(
             supplier=self.supplier_profile, category=category, title="Wedding Photos",
             price=Decimal("20000"), status=Listing.Status.APPROVED,
@@ -530,7 +535,7 @@ class NotificationHookTests(BaseTest):
 
         created = customer.post(
             f"{API}/customer/requests/create/",
-            {"event_type_id": event_type.id, "city_id": city.id,
+            {"event_type_id": event_type.id, "city_id": city.id, "venue_pincode": "411045",
              "event_date": (timezone.localdate() + timedelta(days=30)).isoformat()},
             format="json",
         ).data

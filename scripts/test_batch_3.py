@@ -37,7 +37,7 @@ from rest_framework.test import APIClient  # noqa: E402
 from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
 from adminpanel.models import AuditLog  # noqa: E402
 from event_requests.models import Connection, EventRequest, Lead, RequestNote  # noqa: E402
-from events.models import Category, City, EventType  # noqa: E402
+from events.models import Category, City, EventType, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from subscriptions.models import SubscriptionPlan, SupplierSubscription  # noqa: E402
 from subscriptions.services import activate_subscription, cancel_subscription  # noqa: E402
@@ -61,6 +61,11 @@ Status = EventRequest.Status
 # Helpers
 # ---------------------------------------------------------------------------
 
+
+def get_state(code="MH", name="Maharashtra", gst_code="27"):
+    """Batch 7: a city belongs to a State row (location master)."""
+    return State.objects.get_or_create(code=code, defaults={"name": name, "gst_code": gst_code})[0]
+
 def make_user(email, role=User.Role.CUSTOMER, **extra):
     return User.objects.create_user(email=email, password=PASSWORD, role=role, **extra)
 
@@ -78,7 +83,7 @@ def make_customer(email="customer@test.com", name="Asha Patil"):
 def make_supplier(email, name, with_plan=True):
     user = make_user(email, role=User.Role.SUPPLIER, phone="+919822222222")
     profile = SupplierProfile.objects.create(
-        user=user, business_name=name, city="Pune",
+        user=user, business_name=name, 
         approval_status=SupplierProfile.ApprovalStatus.APPROVED,
     )
     if with_plan:
@@ -118,8 +123,8 @@ class BaseTest(TestCase):
         self.photography = Category.objects.create(name="Photography")
         self.catering = Category.objects.create(name="Catering")
         self.marriage = EventType.objects.create(name="Marriage")
-        self.pune = City.objects.create(name="Pune", state="Maharashtra")
-        self.mumbai = City.objects.create(name="Mumbai", state="Maharashtra")
+        self.pune = City.objects.create(name="Pune", state=get_state())
+        self.mumbai = City.objects.create(name="Mumbai", state=get_state())
 
         self.admin_user = make_admin()
         self.admin = client_for(self.admin_user)
@@ -140,6 +145,7 @@ class BaseTest(TestCase):
             "event_date": future(),
             "city_id": self.pune.id,
             "venue": "Lawns, Baner",
+            "venue_pincode": "411045",
             "guest_count": 300,
             "budget": "200000.00",
         }

@@ -129,7 +129,10 @@ def invoice_data(order):
             "business_name": supplier.business_name,
             "owner_name": supplier.owner_name,
             "address": supplier.address,
-            "city": supplier.city,
+            "city": supplier.city.name if supplier.city else "",
+            "state": supplier.city.state.name if supplier.city else "",
+            "state_code": supplier.city.state.gst_code if supplier.city else "",  # GST place of supply
+            "pincode": supplier.pincode,
             "email": supplier.user.email,
             "phone": supplier.user.phone,
         },

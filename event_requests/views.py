@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from accounts.models import User
 from adminpanel.services import log_action
 from common.permissions import IsAdmin, IsCustomer, IsSupplier
+from events.locations import check_pincode, filter_by_location
 
 from . import services
 from .models import Connection, EventRequest, EventRequestItem, Lead, RequestNote
@@ -64,7 +65,7 @@ def page_response(queryset, serializer_class, filters, request):
 
 def request_queryset():
     """Requests with what the customer screens need."""
-    return EventRequest.objects.select_related("event_type", "city", "customer").prefetch_related(
+    return EventRequest.objects.select_related("event_type", "city__state", "customer").prefetch_related(
         "items__category",
         "items__preferred_listing",
         "connections__supplier__user",
@@ -88,7 +89,7 @@ def lead_queryset():
         "listing",
         "request_item__category",
         "request_item__request__event_type",
-        "request_item__request__city",
+        "request_item__request__city__state",
         "request_item__request__customer__customer_profile",
         "connection",
     )
@@ -117,7 +118,7 @@ def detail_response(request, event_request_id, status_code=status.HTTP_200_OK):
 
 
 class MyRequestSearchAPIView(APIView):
-    """#C  POST /api/v1/customer/requests/search/  {"status"?, "page", "page_size"}"""
+    """#C  POST /api/v1/customer/requests/search/  {"status"?, "state_id"?, "city_id"?, "page", "page_size"}"""
 
     permission_classes = [IsCustomer]
 
@@ -130,11 +131,12 @@ class MyRequestSearchAPIView(APIView):
         requests = request_queryset().filter(customer=request.user)
         if filters.get("status"):
             requests = requests.filter(status=filters["status"])
+        requests = filter_by_location(requests, filters, "city")
         return page_response(requests, RequestCardSerializer, filters, request)
 
 
 class MyRequestCreateAPIView(APIView):
-    """#C  POST /api/v1/customer/requests/create/  -> new DRAFT request (add services next)."""
+    """#C  POST /api/v1/customer/requests/create/  {"event_type_id", "event_date", "city_id", "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, ...}  -> new DRAFT request. venue_pincode is required before submit."""
 
     permission_classes = [IsCustomer]
 
@@ -169,7 +171,7 @@ class MyRequestUpdateAPIView(APIView):
         event_request = get_my_request(request, id_serializer.validated_data["id"])
         services.require_draft(event_request)
 
-        serializer = RequestInputSerializer(data=request.data, partial=True)
+        serializer = RequestInputSerializer(event_request, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         changes = serializer.validated_data
         for field, value in changes.items():
@@ -340,14 +342,13 @@ class AdminRequestSearchAPIView(APIView):
         # Drafts belong to the customer until they are submitted.
         requests = (
             EventRequest.objects.exclude(status=EventRequest.Status.DRAFT)
-            .select_related("event_type", "city", "customer", "assigned_to")
+            .select_related("event_type", "city__state", "customer", "assigned_to")
             .prefetch_related("items")
             .order_by("-submitted_at", "-id")
         )
         if filters.get("status"):
             requests = requests.filter(status=filters["status"])
-        if filters.get("city_id"):
-            requests = requests.filter(city_id=filters["city_id"])
+        requests = filter_by_location(requests, filters, "city")
         if filters.get("event_type_id"):
             requests = requests.filter(event_type_id=filters["event_type_id"])
         if filters.get("date_from"):
@@ -471,7 +472,7 @@ class AdminRequestChangeStatusAPIView(APIView):
 
 
 class AdminRequestUpdateAPIView(APIView):
-    """#A  POST /api/v1/admin/requests/update/  {"id", "event_date"?, "venue"?, "guest_count"?, "note"}  (reschedule)"""
+    """#A  POST /api/v1/admin/requests/update/  {"id", "event_date"?, "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, "guest_count"?, "note"}"""
 
     permission_classes = [IsAdmin]
 
@@ -487,6 +488,9 @@ class AdminRequestUpdateAPIView(APIView):
                 {"message": f"A {event_request.status} request cannot be changed.", "errors": {}},
                 status=status.HTTP_409_CONFLICT,
             )
+
+        if "venue_pincode" in data:
+            data["venue_pincode"] = check_pincode(data["venue_pincode"], event_request.city, field="venue_pincode")
 
         before = {field: str(getattr(event_request, field)) for field in data}
         for field, value in data.items():
@@ -604,7 +608,7 @@ class SupplierDashboardAPIView(APIView):
 
 
 class MyLeadSearchAPIView(APIView):
-    """#S  POST /api/v1/supplier/leads/search/  {"status"?, "page", "page_size"}"""
+    """#S  POST /api/v1/supplier/leads/search/  {"status"?, "state_id"?, "city_id"?, "page", "page_size"}"""
 
     permission_classes = [IsSupplier]
 
@@ -617,6 +621,7 @@ class MyLeadSearchAPIView(APIView):
         leads = lead_queryset().filter(supplier__user=request.user)
         if filters.get("status"):
             leads = leads.filter(status=filters["status"])
+        leads = filter_by_location(leads, filters, "request_item__request__city")
         return page_response(leads, SupplierLeadCardSerializer, filters, request)
 
 

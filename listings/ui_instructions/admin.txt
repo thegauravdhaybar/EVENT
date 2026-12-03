@@ -8,7 +8,7 @@ Every approve / reject is saved in the audit log.
 
 LISTING APPROVAL SCREEN
   POST /admin/listings/search/
-       Body (all optional): {"status": "PENDING_APPROVAL", "supplier_id", "category_id", "city_id",
+       Body (all optional): {"status": "PENDING_APPROVAL", "supplier_id", "category_id", "state_id", "city_id",
                              "search": "title or business name", "page": 1, "page_size": 20}
        Tip: default tab {"status": "PENDING_APPROVAL"} (oldest first).
        results[]: {"id", "title", "category", "price", "price_unit", "status", "cover",

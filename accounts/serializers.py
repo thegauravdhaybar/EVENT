@@ -10,6 +10,8 @@ from django.core.validators import RegexValidator
 from rest_framework import serializers
 
 from common.storage.s3 import file_url
+from events.locations import LocationFilterInputSerializer, check_pincode
+from events.models import City
 
 from .models import SupplierDocument, SupplierProfile, User
 
@@ -62,14 +64,24 @@ class UserSerializer(serializers.Serializer):
         return file_url(user.photo, self.context.get("request"))
 
 
-class CustomerProfileSerializer(serializers.Serializer):
+class LocationOutputMixin(serializers.Serializer):
+    """city / state come from the location master. Empty when no city is set."""
+
+    city = serializers.CharField(source="city.name", read_only=True, default="")
+    city_id = serializers.IntegerField(read_only=True)
+    state = serializers.CharField(source="city.state.name", read_only=True, default="")
+    state_id = serializers.IntegerField(source="city.state_id", read_only=True, default=None)
+    state_code = serializers.CharField(source="city.state.code", read_only=True, default="")
+    pincode = serializers.CharField(read_only=True)
+
+
+class CustomerProfileSerializer(LocationOutputMixin, serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
     phone = serializers.CharField(source="user.phone", read_only=True)
     photo = serializers.SerializerMethodField()
     photo_url = serializers.SerializerMethodField()
     full_name = serializers.CharField(read_only=True)
-    city = serializers.CharField(read_only=True)
     address = serializers.CharField(read_only=True)
     updated_at = serializers.DateTimeField(read_only=True)
 
@@ -80,7 +92,7 @@ class CustomerProfileSerializer(serializers.Serializer):
         return file_url(profile.user.photo, self.context.get("request"))
 
 
-class SupplierProfileSerializer(serializers.Serializer):
+class SupplierProfileSerializer(LocationOutputMixin, serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
     phone = serializers.CharField(source="user.phone", read_only=True)
@@ -88,7 +100,6 @@ class SupplierProfileSerializer(serializers.Serializer):
     photo_url = serializers.SerializerMethodField()
     business_name = serializers.CharField(read_only=True)
     owner_name = serializers.CharField(read_only=True)
-    city = serializers.CharField(read_only=True)
     address = serializers.CharField(read_only=True)
     about = serializers.CharField(read_only=True)
     approval_status = serializers.CharField(read_only=True)
@@ -124,14 +135,13 @@ class AdminUserSerializer(UserSerializer):
     last_login = serializers.DateTimeField(read_only=True)
 
 
-class AdminSupplierListSerializer(serializers.Serializer):
+class AdminSupplierListSerializer(LocationOutputMixin, serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     user_id = serializers.IntegerField(read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
     phone = serializers.CharField(source="user.phone", read_only=True)
     is_user_active = serializers.BooleanField(source="user.is_active", read_only=True)
     business_name = serializers.CharField(read_only=True)
-    city = serializers.CharField(read_only=True)
     approval_status = serializers.CharField(read_only=True)
     created_at = serializers.DateTimeField(read_only=True)
 
@@ -236,19 +246,49 @@ class ResetPasswordInputSerializer(serializers.Serializer):
 # Input: profiles
 # ---------------------------------------------------------------------------
 
-class CustomerProfileInputSerializer(serializers.Serializer):
+class ProfileLocationInputMixin(serializers.Serializer):
+    """
+    city_id comes from the state -> city dropdowns (catalog APIs). The pincode
+    is checked against the city. validated_data gets "city" (a City) instead of city_id.
+    Pass the profile as the serializer instance on PATCH so a lone pincode is
+    checked against the saved city.
+    """
+
+    def validate_city_id(self, value):
+        if value is None:
+            return None
+        city = City.objects.filter(pk=value, is_active=True).first()
+        if city is None:
+            raise serializers.ValidationError("Choose an active city.")
+        return city
+
+    def validate(self, attrs):
+        if "city_id" in attrs:
+            attrs["city"] = attrs.pop("city_id")
+        if "pincode" in attrs or ("city" in attrs and self.instance is not None):
+            pincode = attrs.get("pincode", getattr(self.instance, "pincode", ""))
+            city = attrs["city"] if "city" in attrs else getattr(self.instance, "city", None)
+            cleaned = check_pincode(pincode, city)
+            if "pincode" in attrs:
+                attrs["pincode"] = cleaned
+        return attrs
+
+
+class CustomerProfileInputSerializer(ProfileLocationInputMixin, serializers.Serializer):
     full_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
-    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    city_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     address = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    pincode = serializers.CharField(max_length=6, required=False, allow_blank=True)
 
 
-class SupplierProfileInputSerializer(serializers.Serializer):
+class SupplierProfileInputSerializer(ProfileLocationInputMixin, serializers.Serializer):
     """Used for create (all required fields) and PATCH (partial=True)."""
 
     business_name = serializers.CharField(max_length=150)
     owner_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
-    city = serializers.CharField(max_length=100)
+    city_id = serializers.IntegerField(min_value=1)
     address = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    pincode = serializers.CharField(max_length=6)
     about = serializers.CharField(max_length=2000, required=False, allow_blank=True)
 
 
@@ -287,11 +327,10 @@ class RequiredReasonInputSerializer(IdInputSerializer):
     reason = serializers.CharField(max_length=1000)
 
 
-class AdminSupplierSearchInputSerializer(serializers.Serializer):
+class AdminSupplierSearchInputSerializer(LocationFilterInputSerializer):
     approval_status = serializers.ChoiceField(
         choices=SupplierProfile.ApprovalStatus.choices, required=False
     )
-    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
     search = serializers.CharField(max_length=100, required=False, allow_blank=True)
     page = serializers.IntegerField(required=False, min_value=1, default=1)
     page_size = serializers.IntegerField(required=False, min_value=1, max_value=100, default=20)

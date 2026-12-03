@@ -221,6 +221,7 @@ REST_FRAMEWORK = {
         "payments": os.getenv("THROTTLE_PAYMENTS", "20/minute"),
         "exports": os.getenv("THROTTLE_EXPORTS", "10/minute"),
         "support": os.getenv("THROTTLE_SUPPORT", "20/hour"),
+        "uploads": os.getenv("THROTTLE_UPLOADS", "20/minute"),
     },
     "NUM_PROXIES": env_int("DJANGO_NUM_PROXIES", 0),
 }
@@ -469,6 +470,9 @@ HOUSEKEEPING_MINUTES = env_int("HOUSEKEEPING_MINUTES", 10)
 
 # A customer can review a supplier for this many days after the request is COMPLETED.
 REVIEW_WINDOW_DAYS = env_int("REVIEW_WINDOW_DAYS", 60)
+# true = venue / profile pincodes must exist in the pincode master. false = any valid
+# 6-digit pincode (a known pincode must still match the chosen city).
+PINCODE_STRICT = env_bool("PINCODE_STRICT", False)
 # Support ticket attachments (PDF, JPG, PNG, WEBP).
 SUPPORT_ATTACHMENT_MAX_MB = env_int("SUPPORT_ATTACHMENT_MAX_MB", 5)
 # RESOLVED tickets with no new message for this many days become CLOSED.

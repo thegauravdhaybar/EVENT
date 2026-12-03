@@ -46,7 +46,7 @@ from adminpanel.exports import safe_cell  # noqa: E402
 from adminpanel.models import AuditLog  # noqa: E402
 from common.permissions import IsAdmin, IsCustomer, IsSupplier  # noqa: E402
 from event_requests.models import Connection, EventRequest, Lead  # noqa: E402
-from events.models import Category, City, EventType  # noqa: E402
+from events.models import Category, City, EventType, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from notifications.models import Notification  # noqa: E402
 from payments.models import PaymentOrder  # noqa: E402
@@ -73,6 +73,11 @@ LOCAL_STORAGE = {
 # Helpers
 # ---------------------------------------------------------------------------
 
+
+def get_state(code="MH", name="Maharashtra", gst_code="27"):
+    """Batch 7: a city belongs to a State row (location master)."""
+    return State.objects.get_or_create(code=code, defaults={"name": name, "gst_code": gst_code})[0]
+
 def make_user(email, role=User.Role.CUSTOMER, **extra):
     return User.objects.create_user(email=email, password=PASSWORD, role=role, **extra)
 
@@ -83,7 +88,7 @@ def make_admin(email="admin@test.com"):
 
 def make_supplier(email="supplier@test.com", name="Shree Photo", status=SupplierProfile.ApprovalStatus.APPROVED):
     user = make_user(email, role=User.Role.SUPPLIER, phone="+919800000000")
-    profile = SupplierProfile.objects.create(user=user, business_name=name, city="Pune", approval_status=status)
+    profile = SupplierProfile.objects.create(user=user, business_name=name, approval_status=status)
     return user, profile
 
 
@@ -138,7 +143,7 @@ class DashboardAndReportTests(BaseTest):
         make_supplier("pending@test.com", name="Pending Co", status=SupplierProfile.ApprovalStatus.PENDING)
         self.customer_user = make_user("customer@test.com")
         self.plan = make_plan()
-        self.pune = City.objects.create(name="Pune", state="Maharashtra")
+        self.pune = City.objects.create(name="Pune", state=get_state())
         self.marriage = EventType.objects.create(name="Marriage")
         self.photography = Category.objects.create(name="Photography")
 
@@ -427,7 +432,7 @@ class FullFlowTest(BaseTest):
             f"{API}/admin/catalog/event-types/create/", {"name": "Marriage"}, format="json"
         ).data
         city = self.admin.post(
-            f"{API}/admin/catalog/cities/create/", {"name": "Pune", "state": "Maharashtra"}, format="json"
+            f"{API}/admin/catalog/cities/create/", {"name": "Pune", "state_id": get_state().id}, format="json"
         ).data
         plan = self.admin.post(
             f"{API}/admin/subscriptions/plans/create/",
@@ -446,7 +451,8 @@ class FullFlowTest(BaseTest):
         self.assertEqual(registered.status_code, 201, registered.data)
         supplier = login("studio@test.com")
         profile = supplier.post(
-            f"{API}/supplier/profile/", {"business_name": "Shree Studio", "city": "Pune"}, format="json"
+            f"{API}/supplier/profile/",
+            {"business_name": "Shree Studio", "city_id": city["id"], "pincode": "411045"}, format="json"
         )
         self.assertEqual(profile.status_code, 201, profile.data)
         kyc = supplier.post(
@@ -504,7 +510,7 @@ class FullFlowTest(BaseTest):
         # --- Customer builds and submits an event request -----------------
         event_request = customer.post(
             f"{API}/customer/requests/create/",
-            {"event_type_id": event_type["id"], "city_id": city["id"], "guest_count": 300,
+            {"event_type_id": event_type["id"], "city_id": city["id"], "guest_count": 300, "venue_pincode": "411045",
              "event_date": (timezone.localdate() + timedelta(days=45)).isoformat(), "budget": "300000.00"},
             format="json",
         ).data

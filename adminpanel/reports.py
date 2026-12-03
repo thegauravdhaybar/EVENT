@@ -267,6 +267,7 @@ def supplier_report(*, date_from=None, date_to=None, limit=50):
     won = Q(leads__status__in=(Lead.Status.ACCEPTED, Lead.Status.QUOTED))
     suppliers = (
         SupplierProfile.objects.filter(approval_status=SupplierProfile.ApprovalStatus.APPROVED)
+        .select_related("city")
         .annotate(
             leads_received=Count("leads", filter=lead_filter, distinct=True),
             leads_answered=Count("leads", filter=lead_filter & answered, distinct=True),
@@ -289,7 +290,7 @@ def supplier_report(*, date_from=None, date_to=None, limit=50):
         rows.append({
             "supplier_id": supplier.pk,
             "business_name": supplier.business_name,
-            "city": supplier.city,
+            "city": supplier.city.name if supplier.city else "",
             "leads_received": supplier.leads_received,
             "leads_answered": supplier.leads_answered,
             "leads_won": supplier.leads_won,
@@ -442,14 +443,14 @@ def reviews_report(*, date_from=None, date_to=None):
 
     suppliers = list(
         reviews.filter(is_hidden=False)
-        .values("supplier_id", "supplier__business_name", "supplier__city")
+        .values("supplier_id", "supplier__business_name", "supplier__city__name")
         .annotate(average=Avg("rating"), count=Count("id"))
     )
     for row in suppliers:
         row["average"] = round(float(row["average"]), 1)
     rows = [
         {"supplier_id": row["supplier_id"], "business_name": row["supplier__business_name"],
-         "city": row["supplier__city"], "average_rating": row["average"], "reviews": row["count"]}
+         "city": row["supplier__city__name"] or "", "average_rating": row["average"], "reviews": row["count"]}
         for row in suppliers
     ]
 

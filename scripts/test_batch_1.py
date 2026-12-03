@@ -39,7 +39,7 @@ from accounts.models import CustomerProfile, OTPChallenge, SupplierDocument, Sup
 from adminpanel.models import AuditLog  # noqa: E402
 from accounts.services import detect_file_type  # noqa: E402
 from common.storage.s3 import S3Storage, file_url  # noqa: E402
-from events.models import Category, City, EventType  # noqa: E402
+from events.models import Category, City, EventType, State  # noqa: E402
 
 PASSWORD = "Str0ng!Passw0rd"
 API = "/api/v1"
@@ -53,6 +53,11 @@ EXE_BYTES = b"MZ\x90\x00" + b"\x00" * 32
 # Helpers
 # ---------------------------------------------------------------------------
 
+
+def get_state(code="MH", name="Maharashtra", gst_code="27"):
+    """Batch 7: a city belongs to a State row (location master)."""
+    return State.objects.get_or_create(code=code, defaults={"name": name, "gst_code": gst_code})[0]
+
 def make_user(email, role=User.Role.CUSTOMER, **extra):
     return User.objects.create_user(email=email, password=PASSWORD, role=role, **extra)
 
@@ -64,7 +69,7 @@ def make_admin(email="admin@test.com"):
 def make_supplier(email="supplier@test.com", status=SupplierProfile.ApprovalStatus.PENDING):
     user = make_user(email, role=User.Role.SUPPLIER)
     profile = SupplierProfile.objects.create(
-        user=user, business_name="Shree Photo Studio", city="Pune", approval_status=status
+        user=user, business_name="Shree Photo Studio", approval_status=status
     )
     return user, profile
 
@@ -462,16 +467,22 @@ class RolePermissionTests(BaseTest):
 class ProfileTests(BaseTest):
     def test_customer_updates_profile(self):
         api = client_for(make_user("cp@test.com"))
-        response = api.patch(f"{API}/customer/profile/", {"full_name": "Meera", "city": "Pune"}, format="json")
+        pune = City.objects.create(name="Pune", state=get_state())
+        response = api.patch(
+            f"{API}/customer/profile/", {"full_name": "Meera", "city_id": pune.id, "pincode": "411045"}, format="json"
+        )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["full_name"], "Meera")
         self.assertEqual(response.data["city"], "Pune")
+        self.assertEqual(response.data["state"], "Maharashtra")
+        self.assertEqual(response.data["pincode"], "411045")
 
     def test_supplier_creates_profile_once(self):
         api = client_for(make_user("sp@test.com", role=User.Role.SUPPLIER))
         self.assertEqual(api.get(f"{API}/supplier/profile/").status_code, 404)
 
-        body = {"business_name": "Sur Band", "city": "Nagpur", "approval_status": "APPROVED"}
+        nagpur = City.objects.create(name="Nagpur", state=get_state())
+        body = {"business_name": "Sur Band", "city_id": nagpur.id, "pincode": "440001", "approval_status": "APPROVED"}
         response = api.post(f"{API}/supplier/profile/", body, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["approval_status"], "PENDING")  # cannot self-approve
@@ -484,7 +495,7 @@ class ProfileTests(BaseTest):
         response = api.post(f"{API}/supplier/profile/", {}, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertIn("business_name", response.data["errors"])
-        self.assertIn("city", response.data["errors"])
+        self.assertIn("city_id", response.data["errors"])
 
     def test_rejected_supplier_goes_back_to_pending_after_edit(self):
         user, profile = make_supplier(status=SupplierProfile.ApprovalStatus.REJECTED)
@@ -742,7 +753,7 @@ class CatalogTests(BaseTest):
         Category.objects.create(name="Photography")
         Category.objects.create(name="Old Category", is_active=False)
         EventType.objects.create(name="Marriage")
-        City.objects.create(name="Pune", state="Maharashtra")
+        City.objects.create(name="Pune", state=get_state())
 
     def test_public_lists_show_only_active_items(self):
         categories = self.client.get(f"{API}/catalog/categories/")
@@ -790,19 +801,20 @@ class CatalogTests(BaseTest):
         self.assertIn("id", response.data["errors"])
 
     def test_city_update_checks_duplicates(self):
-        goa = City.objects.create(name="Panaji", state="Goa")
+        goa = City.objects.create(name="Panaji", state=get_state("GA", "Goa", "30"))
         response = self.admin.post(
             f"{API}/admin/catalog/cities/update/",
-            {"id": goa.id, "name": "Pune", "state": "Maharashtra"},
+            {"id": goa.id, "name": "Pune", "state_id": get_state().id},
             format="json",
         )
         self.assertEqual(response.status_code, 400)
 
     def test_same_city_name_allowed_in_another_state(self):
-        ok = self.admin.post(f"{API}/admin/catalog/cities/create/", {"name": "Pune", "state": "Goa"}, format="json")
+        goa = get_state("GA", "Goa", "30")
+        ok = self.admin.post(f"{API}/admin/catalog/cities/create/", {"name": "Pune", "state_id": goa.id}, format="json")
         self.assertEqual(ok.status_code, 201)
         duplicate = self.admin.post(
-            f"{API}/admin/catalog/cities/create/", {"name": "pune", "state": "maharashtra"}, format="json"
+            f"{API}/admin/catalog/cities/create/", {"name": "pune", "state_id": get_state().id}, format="json"
         )
         self.assertEqual(duplicate.status_code, 400)
 
