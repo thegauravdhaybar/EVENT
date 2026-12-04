@@ -33,6 +33,7 @@ import django  # noqa: E402
 
 django.setup()
 
+from django.core import mail  # noqa: E402
 from django.core.cache import cache  # noqa: E402
 from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
 from django.test import TestCase, override_settings  # noqa: E402
@@ -96,6 +97,18 @@ def make_plan(name="Gold", months=3, price="1299.00", limit=5):
     return SubscriptionPlan.objects.create(
         name=name, duration_months=months, price=Decimal(price), max_active_listings=limit
     )
+
+
+def otp_token_for(client, email):
+    """Batch 9 sign-up: send OTP -> verify OTP -> otp_token for register."""
+    import re
+
+    sent = client.post(f"{API}/auth/register/otp/send/", {"email": email}, format="json")
+    assert sent.status_code == 200, sent.data
+    code = re.search(r"code is (\d+)", mail.outbox[-1].body).group(1)
+    verified = client.post(f"{API}/auth/register/otp/verify/", {"email": email, "otp": code}, format="json")
+    assert verified.status_code == 200, verified.data
+    return verified.data["otp_token"]
 
 
 def login(email, password=PASSWORD):
@@ -335,6 +348,8 @@ PUBLIC_URLS = {
     "api/v1/health/",
     "api/v1/auth/register/customer/",
     "api/v1/auth/register/supplier/",
+    "api/v1/auth/register/otp/send/",
+    "api/v1/auth/register/otp/verify/",
     "api/v1/auth/login/",
     "api/v1/auth/token/refresh/",
     "api/v1/auth/password/forgot/",
@@ -445,7 +460,8 @@ class FullFlowTest(BaseTest):
         anon = APIClient()
         registered = anon.post(
             f"{API}/auth/register/supplier/",
-            {"email": "studio@test.com", "password": PASSWORD, "phone": "+919822222222"},
+            {"email": "studio@test.com", "password": PASSWORD, "phone": "+919822222222",
+             "otp_token": otp_token_for(anon, "studio@test.com")},
             format="json",
         )
         self.assertEqual(registered.status_code, 201, registered.data)
@@ -500,7 +516,8 @@ class FullFlowTest(BaseTest):
         # --- Customer registers and browses ------------------------------
         anon.post(
             f"{API}/auth/register/customer/",
-            {"email": "asha@test.com", "password": PASSWORD, "full_name": "Asha", "phone": "+919811111111"},
+            {"email": "asha@test.com", "password": PASSWORD, "full_name": "Asha", "phone": "+919811111111",
+             "otp_token": otp_token_for(anon, "asha@test.com")},
             format="json",
         )
         customer = login("asha@test.com")

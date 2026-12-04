@@ -9,7 +9,9 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    # ---- Public: registration ---------------------------------------------
+    # ---- Public: registration (send OTP -> verify OTP -> register) ---------
+    path("auth/register/otp/send/", views.RegisterOTPSendAPIView.as_view(), name="auth-register-otp-send"),  # S C
+    path("auth/register/otp/verify/", views.RegisterOTPVerifyAPIView.as_view(), name="auth-register-otp-verify"),  # S C
     path("auth/register/customer/", views.CustomerRegisterAPIView.as_view(), name="auth-register-customer"),  # C
     path("auth/register/supplier/", views.SupplierRegisterAPIView.as_view(), name="auth-register-supplier"),  # S
 

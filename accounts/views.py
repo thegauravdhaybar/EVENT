@@ -6,6 +6,7 @@ Who can call each API:
 """
 import math
 
+from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import update_last_login
 from django.db import IntegrityError
@@ -44,6 +45,8 @@ from .serializers import (
     OTPVerifyInputSerializer,
     RefreshInputSerializer,
     RegisterInputSerializer,
+    RegisterOTPSendInputSerializer,
+    RegisterOTPVerifyInputSerializer,
     RequiredReasonInputSerializer,
     ResetPasswordInputSerializer,
     SupplierDocumentInputSerializer,
@@ -59,8 +62,57 @@ from .serializers import (
 # Registration (public)
 # ===========================================================================
 
+class RegisterOTPSendAPIView(APIView):
+    """
+    #S #C  POST /api/v1/auth/register/otp/send/  {"email"}
+    Sign-up step 1: emails a code BEFORE the account exists. 400 if the email is already registered.
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_otp"
+
+    def post(self, request):
+        serializer = RegisterOTPSendInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"]
+        services.send_otp(None, OTPChallenge.Purpose.REGISTER, email=email)
+        return Response({
+            "message": "A code has been sent to your email.",
+            "email": email,
+            "expires_in_seconds": settings.OTP_EXPIRY_MINUTES * 60,
+            "resend_after_seconds": settings.OTP_RESEND_SECONDS,
+        })
+
+
+class RegisterOTPVerifyAPIView(APIView):
+    """
+    #S #C  POST /api/v1/auth/register/otp/verify/  {"email", "otp"}
+    Sign-up step 2: -> {"otp_token", "otp_token_expires_at"}. Send otp_token to register (step 3).
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_otp"
+
+    def post(self, request):
+        serializer = RegisterOTPVerifyInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        token, expires_at = services.verify_register_otp(data["email"], data["otp"])
+        return Response({
+            "message": "Email verified. Now finish the sign-up.",
+            "email": data["email"],
+            "otp_token": token,
+            "otp_token_expires_at": expires_at,
+        })
+
+
 class CustomerRegisterAPIView(APIView):
-    """#C  POST /api/v1/auth/register/customer/  -> create a customer account."""
+    """
+    #C  POST /api/v1/auth/register/customer/  {"email", "password", "otp_token", "phone", "full_name"}
+    Sign-up step 3 -> a verified customer account.
+    """
 
     authentication_classes = []
     permission_classes = [AllowAny]
@@ -76,7 +128,7 @@ class CustomerRegisterAPIView(APIView):
 
 
 class SupplierRegisterAPIView(CustomerRegisterAPIView):
-    """#S  POST /api/v1/auth/register/supplier/  -> create a supplier account."""
+    """#S  POST /api/v1/auth/register/supplier/  {"email", "password", "otp_token", "phone"}  (sign-up step 3)"""
 
     role = User.Role.SUPPLIER
 

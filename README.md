@@ -50,6 +50,7 @@ python manage.py migrate
 python manage.py createsuperuser      # your admin login for the admin panel
 python manage.py seed_catalog         # starter categories, event types, all 36 states, a few cities
 python manage.py seed_plans           # starter supplier plans
+python manage.py seed_demo            # optional: demo logins + data (password Demo@12345), see section 12
 python manage.py runserver
 ```
 
@@ -64,7 +65,7 @@ No Redis, S3, Razorpay or Firebase account is needed to start. Each one switches
 
 ```powershell
 python scripts/test_all.py            # every batch, one summary
-python scripts/test_batch_7.py        # or one batch
+python scripts/test_batch_9.py        # or one batch
 ```
 
 Each script creates its own `test_<DB_NAME>` database and deletes it at the end. Your data is not touched.
@@ -78,6 +79,8 @@ Razorpay and S3 are faked in tests, so no keys or internet are needed.
 | test_batch_4.py | Razorpay order/verify/webhook, invoices, notifications, reminders, Celery |
 | test_batch_5.py | dashboard, reports, CSV, Swagger, security checks, one full end-to-end flow |
 | test_batch_6.py | no-worker delivery + housekeeping, notification delete, auto-complete, reviews, support tickets, new reports, supplier dashboard |
+| test_batch_9.py | sign-up with email OTP first (send, verify, register), token rules, forgot password |
+| test_batch_8.py | load_pincodes (India Post directory), seed_demo (demo logins + data, clear, refuses on live) |
 | test_batch_7.py | location master: states, cities, pincodes, bulk insert + CSV upload + sample, venue address, profile city + pincode, site-wide state/city filter |
 
 ## 3. Project layout
@@ -96,7 +99,7 @@ notifications/   in-app bell, email, Firebase push (Android, iOS, web), broadcas
 reviews/         customer ratings + "was it delivered?" check, supplier replies, admin hide
 support/         help tickets for customers and suppliers, admin inbox
 adminpanel/      audit log, admin dashboard (+ graphs), ALL admin reports, reports list, CSV exports
-scripts/         test_batch_1..7.py, test_all.py
+scripts/         test_batch_1..9.py, test_all.py
 docker/          gunicorn, nginx, entrypoint      (+ Dockerfile, docker-compose.yml at the root)
 ```
 
@@ -115,6 +118,10 @@ The `BATCH_N_NOTES.md` files explain what each delivery added.
 - Errors always look like `{"message": "text to show", "errors": {"field": ["..."]}}`.
 - Status codes: 400 wrong input, 401 not logged in or token expired (refresh it), 403 wrong role,
   404 not found or not yours, 409 not allowed in the current status, 429 too many requests.
+- Sign-up: `POST auth/register/otp/send/ {"email"}` → `POST auth/register/otp/verify/ {"email", "otp"}`
+  (returns `otp_token`) → `POST auth/register/customer/` or `.../supplier/` with `otp_token`. The account
+  starts verified. `REGISTER_OTP_REQUIRED=false` in `.env` makes the token optional.
+- Forgot password: `POST auth/password/forgot/ {"email"}` (emails a code) → `POST auth/password/reset/ {"email", "otp", "new_password"}`.
 - Login: `POST auth/login/` returns `access` (15 min) and `refresh` (7 days).
   `POST auth/token/refresh/` returns a new pair, and the old refresh token stops working.
   `POST auth/logout/` blacklists the refresh token.
@@ -276,3 +283,22 @@ For push, put the Firebase key at `./secrets/firebase.json` (section 7).
   Customer and supplier profiles have `city_id` (from the master) and `pincode` (required for suppliers).
 - Pincode check: always 6 digits; when the master knows the pincode it must belong to the chosen city.
   `PINCODE_STRICT=true` also refuses pincodes that are not in the master (switch on once the full list is loaded).
+- **Full India list:** `python manage.py load_pincodes` loads every state, every district (as a city)
+  and every pincode from the official India Post "All India Pincode Directory" (data.gov.in):
+  - `--file <csv>`: the CSV downloaded from data.gov.in (free sign-up), or
+  - `--fetch`: downloads it with your free data.gov.in API key (`DATA_GOV_IN_API_KEY` in `.env`);
+    `--save pincodes.csv` keeps a copy. Add `--dry-run` to only count.
+  Safe to re-run: only missing rows are added; your edits and existing cities (e.g. "Pune") are kept.
+
+## 12. Demo data (local testing only)
+
+```powershell
+python manage.py seed_demo            # add (once; running again adds nothing)
+python manage.py seed_demo --reset    # remove and add again with fresh dates
+python manage.py seed_demo --clear    # remove all demo data
+```
+Password for every demo login: `Demo@12345`. Logins: `admin@demo.com`, `supplier1@demo.com` ...
+`supplier5@demo.com`, `customer1@demo.com` ... `customer5@demo.com`. It adds approved suppliers with
+plans and live listings (supplier5 waits for approval), requests in every status, leads, connections,
+a review and help tickets. No files or images. Existing users and data are never touched; new rows
+take the next free ids. It refuses to run when `DJANGO_DEBUG=false`.

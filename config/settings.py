@@ -254,6 +254,10 @@ OTP_LENGTH = env_int("OTP_LENGTH", 6)
 OTP_EXPIRY_MINUTES = env_int("OTP_EXPIRY_MINUTES", 10)
 OTP_MAX_ATTEMPTS = env_int("OTP_MAX_ATTEMPTS", 5)
 OTP_RESEND_SECONDS = env_int("OTP_RESEND_SECONDS", 60)
+# Register flow: send OTP -> verify OTP -> register. The token from verify works this long.
+REGISTER_TOKEN_MINUTES = env_int("REGISTER_TOKEN_MINUTES", 30)
+# true: register needs the token from auth/register/otp/verify/ (email proven before the account exists).
+REGISTER_OTP_REQUIRED = env_bool("REGISTER_OTP_REQUIRED", True)
 
 
 # ---------------------------------------------------------------------------

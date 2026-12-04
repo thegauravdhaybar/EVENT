@@ -158,19 +158,45 @@ class AdminSupplierDetailSerializer(SupplierProfileSerializer):
 # Input: registration and login
 # ---------------------------------------------------------------------------
 
+def new_account_email(value):
+    email = value.strip().lower()
+    if User.objects.filter(email=email).exists():
+        raise serializers.ValidationError("An account with this email already exists.")
+    return email
+
+
+class RegisterOTPSendInputSerializer(serializers.Serializer):
+    """Sign-up step 1: {"email"}"""
+
+    email = serializers.EmailField(max_length=254)
+
+    def validate_email(self, value):
+        return new_account_email(value)
+
+
+class RegisterOTPVerifyInputSerializer(serializers.Serializer):
+    """Sign-up step 2: {"email", "otp"}"""
+
+    email = serializers.EmailField(max_length=254)
+    otp = serializers.RegexField(regex=r"^[0-9]{4,8}$", max_length=8)
+
+    def validate_email(self, value):
+        return new_account_email(value)
+
+
 class RegisterInputSerializer(serializers.Serializer):
+    """Sign-up step 3. otp_token comes from step 2 (required when REGISTER_OTP_REQUIRED=true)."""
+
     email = serializers.EmailField(max_length=254)
     password = PasswordField()
+    otp_token = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
     phone = serializers.CharField(
         max_length=20, required=False, allow_blank=True, validators=[phone_validator]
     )
     full_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
 
     def validate_email(self, value):
-        email = value.strip().lower()
-        if User.objects.filter(email=email).exists():
-            raise serializers.ValidationError("An account with this email already exists.")
-        return email
+        return new_account_email(value)
 
     def validate(self, attrs):
         user = User(email=attrs["email"], phone=attrs.get("phone", ""))

@@ -25,14 +25,25 @@ from .models import CustomerProfile, OTPChallenge, SupplierDocument, User
 # ---------------------------------------------------------------------------
 
 @transaction.atomic
-def register_user(*, email, password, role, phone="", full_name=""):
-    """Create the user. Customers also get an empty profile straight away."""
+def register_user(*, email, password, role, phone="", full_name="", otp_token=""):
+    """
+    Create the user. Customers also get an empty profile straight away.
+    With an otp_token (from auth/register/otp/verify/) the email is already proven:
+    the account starts verified and the OTP row is linked to the new user.
+    """
+    challenge = use_register_token(email, otp_token) if otp_token else None
+    if challenge is None and settings.REGISTER_OTP_REQUIRED:
+        raise serializers.ValidationError({"otp_token": ["Verify your email with the OTP first."]})
     user = User.objects.create_user(
         email=email,
         password=password,
         phone=phone,
         role=role,
+        is_verified=challenge is not None,
     )
+    if challenge is not None:
+        challenge.user = user
+        challenge.save(update_fields=["user", "updated_at"])
     if role == User.Role.CUSTOMER:
         CustomerProfile.objects.create(user=user, full_name=full_name)
     return user
@@ -81,31 +92,38 @@ def _generate_code():
     return "".join(secrets.choice("0123456789") for _ in range(settings.OTP_LENGTH))
 
 
-def _deliver_otp(user, code, purpose):
+def _deliver_otp(email, code, purpose):
     """
     Sends the OTP by email. In development (EMAIL_MODE=console) it is printed
     in the runserver terminal. Add an SMS provider here later.
     """
-    if purpose == OTPChallenge.Purpose.RESET_PASSWORD:
-        subject = "Your password reset code"
-    else:
-        subject = "Your verification code"
-
+    subjects = {
+        OTPChallenge.Purpose.RESET_PASSWORD: "Your password reset code",
+        OTPChallenge.Purpose.REGISTER: "Your sign-up code",
+    }
     message = (
         f"Your code is {code}. "
         f"It expires in {settings.OTP_EXPIRY_MINUTES} minutes. "
         "Do not share it with anyone."
     )
-    send_mail(subject, message, settings.DEFAULT_FROM_EMAIL, [user.email])
+    send_mail(subjects.get(purpose, "Your verification code"), message, settings.DEFAULT_FROM_EMAIL, [email])
 
 
-def send_otp(user, purpose):
-    """Create a new OTP for the user and send it. Old codes stop working."""
-    latest = (
-        OTPChallenge.objects.filter(user=user, purpose=purpose, is_used=False)
-        .order_by("-created_at")
-        .first()
-    )
+def _open_challenges(user, purpose, email):
+    """Unused codes of a user, or (REGISTER, no account yet) of an email."""
+    challenges = OTPChallenge.objects.filter(purpose=purpose, is_used=False)
+    if user is not None:
+        return challenges.filter(user=user)
+    return challenges.filter(user__isnull=True, email=email)
+
+
+def send_otp(user, purpose, *, email=None):
+    """
+    Create a new OTP and send it. Old codes stop working.
+    user=None + email: before the account exists (REGISTER).
+    """
+    email = (email or user.email).strip().lower()
+    latest = _open_challenges(user, purpose, email).order_by("-created_at").first()
     wait_until = None
     if latest:
         wait_until = latest.created_at + timedelta(seconds=settings.OTP_RESEND_SECONDS)
@@ -114,26 +132,30 @@ def send_otp(user, purpose):
             {"otp": ["Please wait before asking for a new code."]}
         )
 
-    OTPChallenge.objects.filter(user=user, purpose=purpose, is_used=False).update(is_used=True)
+    _open_challenges(user, purpose, email).update(is_used=True)
 
     code = _generate_code()
     OTPChallenge.objects.create(
         user=user,
+        email=email,
         purpose=purpose,
         code_hash=make_password(code),
         expires_at=timezone.now() + timedelta(minutes=settings.OTP_EXPIRY_MINUTES),
     )
-    _deliver_otp(user, code, purpose)
+    _deliver_otp(email, code, purpose)
 
 
-def verify_otp(user, purpose, code):
-    """Check the code. Raises a validation error when it is wrong or expired."""
+def verify_otp(user, purpose, code, *, email=None):
+    """
+    Check the code. Returns the OTP row; raises a validation error when it is
+    wrong or expired. user=None + email: before the account exists (REGISTER).
+    """
+    email = (email or (user.email if user else "")).strip().lower()
     # The wrong-attempt counter must be saved, so we decide inside the
     # transaction and raise the error only after it has been committed.
     with transaction.atomic():
         challenge = (
-            OTPChallenge.objects.select_for_update()
-            .filter(user=user, purpose=purpose, is_used=False)
+            _open_challenges(user, purpose, email).select_for_update()
             .order_by("-created_at")
             .first()
         )
@@ -156,6 +178,44 @@ def verify_otp(user, purpose, code):
         )
     if result == "invalid":
         raise serializers.ValidationError({"otp": ["Invalid or expired code."]})
+    return challenge
+
+
+def verify_register_otp(email, code):
+    """
+    Sign-up step 2. Checks the code and returns (otp_token, expires_at).
+    The token proves the email in step 3 (register). Only its hash is stored.
+    """
+    challenge = verify_otp(None, OTPChallenge.Purpose.REGISTER, code, email=email)
+    token = secrets.token_urlsafe(32)
+    challenge.token_hash = make_password(token)
+    challenge.verified_at = timezone.now()
+    challenge.save(update_fields=["token_hash", "verified_at", "updated_at"])
+    return token, challenge.verified_at + timedelta(minutes=settings.REGISTER_TOKEN_MINUTES)
+
+
+def use_register_token(email, token):
+    """
+    Sign-up step 3. Returns the verified OTP row for this email and token, and
+    makes the token unusable. Raises a validation error when it is wrong or old.
+    """
+    email = email.strip().lower()
+    oldest = timezone.now() - timedelta(minutes=settings.REGISTER_TOKEN_MINUTES)
+    candidates = (
+        OTPChallenge.objects.select_for_update()
+        .filter(purpose=OTPChallenge.Purpose.REGISTER, email=email, user__isnull=True,
+                verified_at__gte=oldest)
+        .exclude(token_hash="")
+        .order_by("-verified_at")[:3]
+    )
+    for challenge in candidates:
+        if check_password(token, challenge.token_hash):
+            challenge.token_hash = ""  # one use only
+            challenge.save(update_fields=["token_hash", "updated_at"])
+            return challenge
+    raise serializers.ValidationError(
+        {"otp_token": ["Email verification expired or not done. Please verify your email again."]}
+    )
 
 
 def mark_user_verified(user):

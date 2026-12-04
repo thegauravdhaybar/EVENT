@@ -157,21 +157,33 @@ class SupplierDocument(models.Model):
 
 class OTPChallenge(models.Model):
     """
-    One OTP sent to a user. Only a hash of the code is stored, so a database
-    leak does not reveal live codes.
+    One OTP sent to an email. Only hashes are stored, so a database leak does
+    not reveal live codes or tokens.
+
+    REGISTER: sent BEFORE the account exists, so user is empty and email is the key.
+      send -> verify (gives a one-time register token) -> register (uses the token,
+      then user is filled in with the new account).
+    VERIFY_ACCOUNT / RESET_PASSWORD: for an existing user (user and email both set).
     """
 
     class Purpose(models.TextChoices):
+        REGISTER = "REGISTER", "Register"
         VERIFY_ACCOUNT = "VERIFY_ACCOUNT", "Verify account"
         RESET_PASSWORD = "RESET_PASSWORD", "Reset password"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="otp_challenges",
     )
+    email = models.EmailField(max_length=254, blank=True, db_index=True)
     purpose = models.CharField(max_length=20, choices=Purpose.choices)
     code_hash = models.CharField(max_length=128)
+    # REGISTER only: set when the code is verified; emptied when the token is used.
+    token_hash = models.CharField(max_length=128, blank=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField()
     attempts = models.PositiveSmallIntegerField(default=0)
     is_used = models.BooleanField(default=False)
@@ -181,7 +193,8 @@ class OTPChallenge(models.Model):
     class Meta:
         indexes = [
             models.Index(fields=["user", "purpose", "is_used"]),
+            models.Index(fields=["email", "purpose", "is_used"]),
         ]
 
     def __str__(self):
-        return f"{self.user} - {self.purpose}"
+        return f"{self.email or self.user} - {self.purpose}"

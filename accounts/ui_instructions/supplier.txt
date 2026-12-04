@@ -16,10 +16,25 @@ Register -> Login -> Create business profile -> Upload KYC -> "Waiting for appro
 -> (admin approves) -> Supplier home (subscriptions and listings come in batch 2)
 
 
-1. REGISTER
-   POST /auth/register/supplier/
-   Body: {"email", "password", "phone"(optional), "full_name"(optional)}
-   201:  user with "role": "SUPPLIER". Then call LOGIN.
+1. REGISTER (3 steps: send code -> verify code -> create account)
+   Screen A "Enter email" (+ your other sign-up fields if you collect them up front)
+   Step 1: POST /auth/register/otp/send/     Body: {"email": "ravi@gmail.com"}
+           200: {"message", "email", "expires_in_seconds": 600, "resend_after_seconds": 60}
+           400 errors.email: "An account with this email already exists." -> offer Login / Forgot password.
+           400 errors.otp: "Please wait before asking for a new code." (Resend pressed too early)
+   Screen B "Enter the 6-digit code" (show a Resend button after resend_after_seconds = step 1 again)
+   Step 2: POST /auth/register/otp/verify/   Body: {"email": "ravi@gmail.com", "otp": "123456"}
+           200: {"message", "email", "otp_token": "...", "otp_token_expires_at"}
+           400 errors.otp: "Invalid or expired code." / "Too many wrong attempts. Please ask for a new code."
+           Keep otp_token in memory (not on disk). It works once, for this email, for 30 minutes.
+   Step 3: POST /auth/register/supplier/
+           Body: {"email": "ravi@gmail.com", "password": "...", "otp_token": "<from step 2>",
+                  "phone": "+919876543210", "full_name": "Ravi Patil"}      phone and full_name are optional.
+           201:  {"id", "email", "phone", "first_name", "last_name", "role": "SUPPLIER", "is_verified": true,
+                  "photo": null, "photo_url": null, "date_joined"}
+           400 errors.otp_token: "Email verification expired or not done..." -> back to step 1.
+           Use the SAME email as steps 1-2. A wrong password etc. does not use up the token: fix and resend.
+   Next: call LOGIN with the same email/password.
 
 2. LOGIN / REFRESH / LOGOUT / VERIFY EMAIL / CHANGE & FORGOT PASSWORD
    Same as the customer app (see customer.txt sections 2, 3, 4, 7, 8, 9).

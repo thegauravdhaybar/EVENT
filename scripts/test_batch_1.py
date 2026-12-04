@@ -181,6 +181,7 @@ class CommonTests(BaseTest):
 # 2. Registration
 # ===========================================================================
 
+@override_settings(REGISTER_OTP_REQUIRED=False)  # batch 9: OTP-first sign-up is tested in test_batch_9.py
 class RegistrationTests(BaseTest):
     def test_customer_can_register_and_gets_profile(self):
         response = self.client.post(
