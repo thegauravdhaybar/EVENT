@@ -23,6 +23,16 @@ SCREEN FLOW
 Splash -> (has refresh token?) -> Refresh -> Home
                               \-> Login / Register
 
+ONE APP, ONE ACCOUNT (batch 10)
+   Everyone signs up the same way (auth/register/) and starts as a customer.
+   "Become a supplier" in the menu = POST /supplier/profile/ (see supplier.txt section 3).
+   After that the account is labeled SUPPLIER and can use BOTH sides:
+     - user.is_customer == true  -> customer screens (customer/... APIs)
+     - user.is_supplier == true  -> supplier screens (supplier/... APIs)
+   Show a "Switch to customer view / supplier view" toggle when is_supplier is true.
+   The toggle is only a UI choice: the same login token works on both sides.
+   user.supplier_status: null (never applied) / PENDING / APPROVED / REJECTED / BLOCKED.
+
 
 1. REGISTER (3 steps: send code -> verify code -> create account)
    Screen A "Enter email" (+ your other sign-up fields if you collect them up front)
@@ -35,10 +45,11 @@ Splash -> (has refresh token?) -> Refresh -> Home
            200: {"message", "email", "otp_token": "...", "otp_token_expires_at"}
            400 errors.otp: "Invalid or expired code." / "Too many wrong attempts. Please ask for a new code."
            Keep otp_token in memory (not on disk). It works once, for this email, for 30 minutes.
-   Step 3: POST /auth/register/customer/
+   Step 3: POST /auth/register/
            Body: {"email": "ravi@gmail.com", "password": "...", "otp_token": "<from step 2>",
                   "phone": "+919876543210", "full_name": "Ravi Patil"}      phone and full_name are optional.
-           201:  {"id", "email", "phone", "first_name", "last_name", "role": "CUSTOMER", "is_verified": true,
+           201:  {"id", "email", "phone", "first_name", "last_name", "role": "CUSTOMER",
+                  "is_customer": true, "is_supplier": false, "supplier_status": null, "is_verified": true,
                   "photo": null, "photo_url": null, "date_joined"}
            400 errors.otp_token: "Email verification expired or not done..." -> back to step 1.
            Use the SAME email as steps 1-2. A wrong password etc. does not use up the token: fix and resend.
@@ -50,7 +61,7 @@ Splash -> (has refresh token?) -> Refresh -> Home
    200:  {"access": "...", "refresh": "...", "user": {...}}
    401:  wrong email/password or blocked account.
    Save BOTH tokens securely (Keychain / EncryptedSharedPreferences).
-   If user.role is not "CUSTOMER", show "Please use the supplier app".
+   user.role is "CUSTOMER" or "SUPPLIER" (a supplier is also a customer). Only "ADMIN" cannot use the app.
 
 3. KEEP LOGGED IN (access token lasts ~15 minutes)
    POST /auth/token/refresh/

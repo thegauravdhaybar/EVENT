@@ -45,7 +45,8 @@ from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
 from adminpanel.models import AuditLog  # noqa: E402
 from common.permissions import IsAdmin, IsCustomer, IsSupplier  # noqa: E402
 from event_requests.models import Connection, EventRequest, Lead  # noqa: E402
-from events.models import Category, City, EventType, Pincode, State  # noqa: E402
+from events.models import Category, EventType  # noqa: E402
+from locations.models import City, Pincode, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from payments.models import PaymentOrder  # noqa: E402
 from payments.services import invoice_data  # noqa: E402

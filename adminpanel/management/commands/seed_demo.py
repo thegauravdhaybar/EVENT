@@ -26,7 +26,8 @@ from django.utils import timezone
 
 from accounts.models import CustomerProfile, SupplierProfile, User
 from event_requests.models import Connection, EventRequest, Lead, RequestNote, RequestStatusHistory
-from events.models import Category, City, EventType
+from events.models import Category, EventType
+from locations.models import City
 from listings.models import Listing
 from notifications.models import Notification
 from payments.models import PaymentOrder

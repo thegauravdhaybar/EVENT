@@ -58,11 +58,11 @@ class BaseTest(TestCase):
     def verify(self, email, otp):
         return self.client.post(f"{API}/auth/register/otp/verify/", {"email": email, "otp": otp}, format="json")
 
-    def register(self, email, token=None, role="customer", **extra):
+    def register(self, email, token=None, **extra):
         body = {"email": email, "password": PASSWORD, **extra}
         if token is not None:
             body["otp_token"] = token
-        return self.client.post(f"{API}/auth/register/{role}/", body, format="json")
+        return self.client.post(f"{API}/auth/register/", body, format="json")
 
     def token_for(self, email):
         self.assertEqual(self.send(email).status_code, 200)
@@ -104,11 +104,12 @@ class SignUpFlowTests(BaseTest):
         self.assertEqual(challenge.user, user)  # linked after register
         self.assertEqual(challenge.token_hash, "")
 
-    def test_supplier_sign_up(self):
+    def test_future_supplier_signs_up_the_same_way(self):
+        # Batch 10: one sign-up. Suppliers register as customers, then apply.
         token = self.token_for("studio@test.com")
-        response = self.register("studio@test.com", token, role="supplier")
+        response = self.register("studio@test.com", token)
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["role"], "SUPPLIER")
+        self.assertEqual(response.data["role"], "CUSTOMER")
         self.assertTrue(response.data["is_verified"])
 
     def test_new_user_can_log_in(self):
@@ -204,7 +205,7 @@ class SignUpGuardTests(BaseTest):
     def test_failed_register_keeps_the_token(self):
         token = self.token_for("weak@test.com")
         weak = self.client.post(
-            f"{API}/auth/register/customer/",
+            f"{API}/auth/register/",
             {"email": "weak@test.com", "password": "12345678", "otp_token": token}, format="json",
         )
         self.assertEqual(weak.status_code, 400)

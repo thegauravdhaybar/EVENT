@@ -70,7 +70,7 @@ def users_rows(filters):
 
     def rows():
         for user in users.iterator(chunk_size=500):
-            profile = getattr(user, "customer_profile", None) if user.role == User.Role.CUSTOMER else None
+            profile = getattr(user, "customer_profile", None) if user.role != User.Role.ADMIN else None
             name = (profile.full_name if profile else "") or user.get_full_name()
             yield [user.id, user.email, user.phone, user.role, name, user.is_active, user.is_verified,
                    user.date_joined, user.last_login]

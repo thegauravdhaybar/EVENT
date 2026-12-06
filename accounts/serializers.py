@@ -10,8 +10,8 @@ from django.core.validators import RegexValidator
 from rest_framework import serializers
 
 from common.storage.s3 import file_url
-from events.locations import LocationFilterInputSerializer, check_pincode
-from events.models import City
+from locations.models import City
+from locations.services import LocationFilterInputSerializer, check_pincode
 
 from .models import SupplierDocument, SupplierProfile, User
 
@@ -49,11 +49,28 @@ class UserSerializer(serializers.Serializer):
     phone = serializers.CharField(read_only=True)
     first_name = serializers.CharField(read_only=True)
     last_name = serializers.CharField(read_only=True)
+    # CUSTOMER, SUPPLIER or ADMIN. A SUPPLIER is also a customer (can switch view).
     role = serializers.CharField(read_only=True)
+    is_customer = serializers.SerializerMethodField()
+    is_supplier = serializers.SerializerMethodField()
+    # null = never applied, else PENDING / APPROVED / REJECTED / BLOCKED.
+    supplier_status = serializers.SerializerMethodField()
     is_verified = serializers.BooleanField(read_only=True)
     photo = serializers.SerializerMethodField()
     photo_url = serializers.SerializerMethodField()
     date_joined = serializers.DateTimeField(read_only=True)
+
+    def get_is_customer(self, user):
+        return user.role in (User.Role.CUSTOMER, User.Role.SUPPLIER)
+
+    def get_is_supplier(self, user):
+        return user.role == User.Role.SUPPLIER
+
+    def get_supplier_status(self, user):
+        try:
+            return user.supplier_profile.approval_status  # select_related("supplier_profile") in lists
+        except SupplierProfile.DoesNotExist:
+            return None
 
     def get_photo(self, user):
         # Stored path, e.g. "profile/user12.jpg", or null.

@@ -57,21 +57,32 @@ def ticket_queryset():
     return Ticket.objects.select_related("user", "assigned_to").prefetch_related("messages__author")
 
 
-def get_my_ticket(request, ticket_id):
+def my_tickets(request, role):
+    """
+    The logged in user's tickets for one side of the app. A supplier is also a
+    customer: tickets opened from the customer view stay there, and tickets
+    opened from the supplier view stay there.
+    """
+    tickets = Ticket.objects.filter(user=request.user)
+    return tickets.filter(role=role) if role else tickets
+
+
+def get_my_ticket(request, ticket_id, role=None):
     """A ticket of the logged in user. Other users' tickets give 404."""
-    return get_object_or_404(ticket_queryset(), pk=ticket_id, user=request.user)
+    return get_object_or_404(ticket_queryset().filter(role=role) if role else ticket_queryset(),
+                             pk=ticket_id, user=request.user)
 
 
-def my_detail(request, ticket_id, status_code=status.HTTP_200_OK):
-    ticket = get_my_ticket(request, ticket_id)
+def my_detail(request, ticket_id, status_code=status.HTTP_200_OK, role=None):
+    ticket = get_my_ticket(request, ticket_id, role)
     return Response(TicketDetailSerializer(ticket, context={"request": request}).data, status=status_code)
 
 
-def related_request(user, request_id):
-    """The event request a ticket is about. Customers: their own. Suppliers: one they got a lead for."""
+def related_request(user, request_id, role):
+    """The event request a ticket is about. Customer view: their own. Supplier view: one they got a lead for."""
     if not request_id:
         return None
-    if user.role == User.Role.CUSTOMER:
+    if role == User.Role.CUSTOMER:
         found = EventRequest.objects.filter(pk=request_id, customer=user).first()
     else:
         found = EventRequest.objects.filter(pk=request_id, items__leads__supplier__user=user).distinct().first()
@@ -82,9 +93,14 @@ def related_request(user, request_id):
 
 # ===========================================================================
 # Customer and supplier: my tickets  (#C #S)
+# urls.py sets ticket_role ("CUSTOMER" or "SUPPLIER") from the URL prefix.
 # ===========================================================================
 
-class TicketCreateAPIView(APIView):
+class MyTicketAPIView(APIView):
+    ticket_role = None
+
+
+class TicketCreateAPIView(MyTicketAPIView):
     """
     #C #S  POST .../support/tickets/create/
            {"subject", "category", "message", "request_id"?, "attachment"? (file)}
@@ -101,13 +117,14 @@ class TicketCreateAPIView(APIView):
             subject=data["subject"],
             category=data["category"],
             message=data["message"],
-            request=related_request(request.user, data.get("request_id")),
+            request=related_request(request.user, data.get("request_id"), self.ticket_role),
             attachment=data.get("attachment"),
+            role=self.ticket_role,
         )
-        return my_detail(request, ticket.pk, status.HTTP_201_CREATED)
+        return my_detail(request, ticket.pk, status.HTTP_201_CREATED, self.ticket_role)
 
 
-class TicketSearchAPIView(APIView):
+class TicketSearchAPIView(MyTicketAPIView):
     """#C #S  POST .../support/tickets/search/  {"status"?, "page", "page_size"}  -> newest activity first"""
 
     def post(self, request):
@@ -116,23 +133,23 @@ class TicketSearchAPIView(APIView):
         filters = serializer.validated_data
         services.auto_close_resolved_tickets()  # statuses up to date on read
 
-        tickets = Ticket.objects.filter(user=request.user)
+        tickets = my_tickets(request, self.ticket_role)
         if filters.get("status"):
             tickets = tickets.filter(status=filters["status"])
         return page_response(tickets, TicketCardSerializer, filters, request)
 
 
-class TicketDetailAPIView(APIView):
+class TicketDetailAPIView(MyTicketAPIView):
     """#C #S  POST .../support/tickets/detail/  {"id"}  -> ticket + all messages (oldest first)"""
 
     def post(self, request):
         serializer = IdInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         services.auto_close_resolved_tickets()
-        return my_detail(request, serializer.validated_data["id"])
+        return my_detail(request, serializer.validated_data["id"], role=self.ticket_role)
 
 
-class TicketReplyAPIView(APIView):
+class TicketReplyAPIView(MyTicketAPIView):
     """#C #S  POST .../support/tickets/reply/  {"id", "message", "attachment"? (file)}  (409 if CLOSED)"""
 
     throttle_scope = "support"
@@ -141,27 +158,27 @@ class TicketReplyAPIView(APIView):
         serializer = TicketReplyInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        ticket = get_my_ticket(request, data["id"])
+        ticket = get_my_ticket(request, data["id"], self.ticket_role)
         if ticket.status == Ticket.Status.CLOSED:
             return Response(
                 {"message": "This ticket is closed. Please open a new ticket.", "errors": {}},
                 status=status.HTTP_409_CONFLICT,
             )
         services.user_reply(ticket, user=request.user, text=data["message"], attachment=data.get("attachment"))
-        return my_detail(request, ticket.pk)
+        return my_detail(request, ticket.pk, role=self.ticket_role)
 
 
-class TicketCloseAPIView(APIView):
+class TicketCloseAPIView(MyTicketAPIView):
     """#C #S  POST .../support/tickets/close/  {"id"}  -> my problem is solved"""
 
     def post(self, request):
         serializer = IdInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        ticket = get_my_ticket(request, serializer.validated_data["id"])
+        ticket = get_my_ticket(request, serializer.validated_data["id"], self.ticket_role)
         if ticket.status == Ticket.Status.CLOSED:
             return Response({"message": "This ticket is already closed.", "errors": {}}, status=status.HTTP_409_CONFLICT)
         services.user_close(ticket)
-        return my_detail(request, ticket.pk)
+        return my_detail(request, ticket.pk, role=self.ticket_role)
 
 
 # ===========================================================================

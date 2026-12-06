@@ -12,8 +12,15 @@ The link works ~5 minutes; never save it, call the API again for a fresh one.
 
 SCREEN FLOW
 -----------
-Register -> Login -> Create business profile -> Upload KYC -> "Waiting for approval"
--> (admin approves) -> Supplier home (subscriptions and listings come in batch 2)
+Register (as everyone) -> Login -> "Become a supplier" (business profile) -> Upload KYC
+-> "Waiting for approval" -> (admin approves) -> Supplier home
+
+Batch 10: there is no separate supplier sign-up any more. Everyone registers with
+POST /auth/register/ (customer.txt section 1) and is a customer. Applying with
+POST /supplier/profile/ (section 3) labels the account SUPPLIER. A supplier keeps every
+customer API: offer a "Switch to customer view" toggle to browse and order as a customer.
+A supplier can order for their own events, but can never pick or get a lead for their
+own listing on that request.
 
 
 1. REGISTER (3 steps: send code -> verify code -> create account)
@@ -27,10 +34,11 @@ Register -> Login -> Create business profile -> Upload KYC -> "Waiting for appro
            200: {"message", "email", "otp_token": "...", "otp_token_expires_at"}
            400 errors.otp: "Invalid or expired code." / "Too many wrong attempts. Please ask for a new code."
            Keep otp_token in memory (not on disk). It works once, for this email, for 30 minutes.
-   Step 3: POST /auth/register/supplier/
+   Step 3: POST /auth/register/   (same as the customer app: the account starts as a customer)
            Body: {"email": "ravi@gmail.com", "password": "...", "otp_token": "<from step 2>",
                   "phone": "+919876543210", "full_name": "Ravi Patil"}      phone and full_name are optional.
-           201:  {"id", "email", "phone", "first_name", "last_name", "role": "SUPPLIER", "is_verified": true,
+           201:  {"id", "email", "phone", "first_name", "last_name", "role": "CUSTOMER",
+                  "is_customer": true, "is_supplier": false, "supplier_status": null, "is_verified": true,
                   "photo": null, "photo_url": null, "date_joined"}
            400 errors.otp_token: "Email verification expired or not done..." -> back to step 1.
            Use the SAME email as steps 1-2. A wrong password etc. does not use up the token: fix and resend.
@@ -38,11 +46,12 @@ Register -> Login -> Create business profile -> Upload KYC -> "Waiting for appro
 
 2. LOGIN / REFRESH / LOGOUT / VERIFY EMAIL / CHANGE & FORGOT PASSWORD
    Same as the customer app (see customer.txt sections 2, 3, 4, 7, 8, 9).
-   If user.role is not "SUPPLIER", show "Please use the customer app".
+   user.is_supplier == false -> show the "Become a supplier" screen (section 3, POST).
 
-3. BUSINESS PROFILE (required before anything else)
+3. BUSINESS PROFILE = APPLY AS A SUPPLIER (required before anything else)
    GET  /supplier/profile/
-        404 -> show "Create business profile" form.
+        403 -> the account is not a supplier yet: show the "Become a supplier" form.
+        404 -> (old supplier accounts made before batch 10 without a profile) show the same form.
         200 -> {"id", "email", "phone", "photo", "photo_url", "business_name", "owner_name",
                 "city", "city_id", "state", "state_id", "state_code", "pincode", "address",
                 "about", "approval_status", "status_reason", "created_at", "updated_at"}
@@ -52,7 +61,11 @@ Register -> Login -> Create business profile -> Upload KYC -> "Waiting for appro
         pincode: 6 digits; POST /catalog/pincodes/lookup/ can fill state + city from it.
         A pincode the master knows must belong to the chosen city (400 errors.pincode).
         The pincode and state appear on GST invoices.
-        201 -> profile with approval_status "PENDING".  409 -> already created.
+        Any logged-in customer may call it. Admins get a "New supplier application" notification.
+        201 -> profile with approval_status "PENDING", plus
+               "user":   the account, now "role": "SUPPLIER", "is_supplier": true, "supplier_status": "PENDING"
+               "tokens": {"access", "refresh"} -> REPLACE the saved tokens (they carry the new role)
+        409 -> already applied.
    PATCH /supplier/profile/   Body: any of the fields above.
         If the profile was REJECTED, editing it sends it back to PENDING for review.
 

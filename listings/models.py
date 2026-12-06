@@ -40,7 +40,7 @@ class Listing(models.Model):
     price = models.DecimalField(max_digits=10, decimal_places=2)
     price_unit = models.CharField(max_length=12, choices=PriceUnit.choices, default=PriceUnit.PER_EVENT)
     event_types = models.ManyToManyField("events.EventType", blank=True, related_name="listings")
-    cities = models.ManyToManyField("events.City", blank=True, related_name="listings")
+    cities = models.ManyToManyField("locations.City", blank=True, related_name="listings")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT, db_index=True)
     # Admin's reason for the last reject, shown to the supplier.
     status_reason = models.TextField(blank=True)

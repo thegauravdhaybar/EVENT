@@ -45,7 +45,8 @@ from rest_framework.test import APIClient  # noqa: E402
 from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
 from adminpanel.models import AuditLog  # noqa: E402
 from event_requests.models import Lead  # noqa: E402
-from events.models import Category, City, EventType, State  # noqa: E402
+from events.models import Category, EventType  # noqa: E402
+from locations.models import City, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from notifications.models import DeviceToken, Notification  # noqa: E402
 from payments import razorpay  # noqa: E402

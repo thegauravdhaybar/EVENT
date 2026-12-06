@@ -9,9 +9,13 @@ from common.permissions import IsCustomer, IsSupplier
 from . import views
 
 
-def role_urls(prefix, permission):
-    """The same 5 APIs for one role, e.g. customer/support/tickets/create/."""
-    allow = {"permission_classes": [permission]}
+def role_urls(prefix, permission, role):
+    """
+    The same 5 APIs for one role, e.g. customer/support/tickets/create/.
+    The ticket's role comes from the URL, not the account: a supplier is also a
+    customer and keeps the two sides' tickets apart.
+    """
+    allow = {"permission_classes": [permission], "ticket_role": role}
     return [
         path(f"{prefix}/support/tickets/create/", views.TicketCreateAPIView.as_view(**allow)),
         path(f"{prefix}/support/tickets/search/", views.TicketSearchAPIView.as_view(**allow)),
@@ -22,8 +26,8 @@ def role_urls(prefix, permission):
 
 
 urlpatterns = [
-    *role_urls("customer", IsCustomer),   # #C
-    *role_urls("supplier", IsSupplier),   # #S
+    *role_urls("customer", IsCustomer, "CUSTOMER"),   # #C
+    *role_urls("supplier", IsSupplier, "SUPPLIER"),   # #S
     # ---- #A admin ----------------------------------------------------------
     path("admin/support/tickets/search/", views.AdminTicketSearchAPIView.as_view()),
     path("admin/support/tickets/detail/", views.AdminTicketDetailAPIView.as_view()),

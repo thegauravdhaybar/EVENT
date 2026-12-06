@@ -139,13 +139,18 @@ def estimated_total(event_request):
     return total
 
 
-def check_preferred_listing(listing_id, category_id):
-    """The listing must be visible to customers and in the same category."""
+def check_preferred_listing(listing_id, category_id, customer=None):
+    """
+    The listing must be visible to customers and in the same category.
+    A supplier ordering as a customer cannot pick their own listing.
+    """
     if listing_id is None:
         return None
-    listing = visible_listings().filter(pk=listing_id).first()
+    listing = visible_listings().filter(pk=listing_id).select_related("supplier").first()
     if listing is None:
         raise error("This listing is not available.", "preferred_listing_id")
+    if customer is not None and listing.supplier.user_id == customer.pk:
+        raise error("You cannot choose your own listing.", "preferred_listing_id")
     if listing.category_id != category_id:
         raise error("This listing is in another category.", "preferred_listing_id")
     return listing
@@ -160,11 +165,14 @@ def suggest_listings(item):
     Listings that fit an item: same category, serving the request's city,
     visible to customers (so supplier approved + running plan).
     Cheapest first. Suppliers that already got this item are marked.
+    The customer's own listings are left out: a supplier who orders as a
+    customer never gets a lead for their own request.
     """
     event_request = item.request
     return (
         visible_listings()
         .filter(category_id=item.category_id, cities__id=event_request.city_id)
+        .exclude(supplier__user_id=event_request.customer_id)
         .select_related("supplier", "category")
         .prefetch_related("media")
         .distinct()

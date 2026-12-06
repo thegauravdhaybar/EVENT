@@ -7,6 +7,9 @@ Send: Authorization: Bearer <access token>  (customer account)
 PURPOSE
   The bell icon. Every notification is stored here; some are also emailed and
   pushed to the phone. Customers get updates about their event requests.
+  Batch 10: a supplier account sees ALL its notifications (customer and supplier
+  kinds) under both customer/notifications/... and supplier/notifications/...;
+  filter by "kind" in the app if a view should only show its own.
 
   Kinds a customer gets:
     request.status     our team moved the request (data: request_id, status)

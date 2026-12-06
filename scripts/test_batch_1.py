@@ -39,7 +39,8 @@ from accounts.models import CustomerProfile, OTPChallenge, SupplierDocument, Sup
 from adminpanel.models import AuditLog  # noqa: E402
 from accounts.services import detect_file_type  # noqa: E402
 from common.storage.s3 import S3Storage, file_url  # noqa: E402
-from events.models import Category, City, EventType, State  # noqa: E402
+from events.models import Category, EventType  # noqa: E402
+from locations.models import City, State  # noqa: E402
 
 PASSWORD = "Str0ng!Passw0rd"
 API = "/api/v1"
@@ -117,7 +118,7 @@ class CommonTests(BaseTest):
         self.assertEqual(response.data, {"status": "ok", "database": "ok"})
 
     def test_error_format_has_message_and_errors(self):
-        response = self.client.post(f"{API}/auth/register/customer/", {}, format="json")
+        response = self.client.post(f"{API}/auth/register/", {}, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertIn("message", response.data)
         self.assertIn("email", response.data["errors"])
@@ -185,7 +186,7 @@ class CommonTests(BaseTest):
 class RegistrationTests(BaseTest):
     def test_customer_can_register_and_gets_profile(self):
         response = self.client.post(
-            f"{API}/auth/register/customer/",
+            f"{API}/auth/register/",
             {"email": "  Ravi@Test.com ", "password": PASSWORD, "phone": "+919876543210", "full_name": "Ravi"},
             format="json",
         )
@@ -196,31 +197,32 @@ class RegistrationTests(BaseTest):
         user = User.objects.get(email="ravi@test.com")
         self.assertEqual(CustomerProfile.objects.get(user=user).full_name, "Ravi")
 
-    def test_supplier_can_register(self):
+    def test_register_always_makes_a_customer(self):
+        # Batch 10: one sign-up. A "role" sent by the app is ignored; suppliers apply later.
         response = self.client.post(
-            f"{API}/auth/register/supplier/", {"email": "sup@test.com", "password": PASSWORD}, format="json"
+            f"{API}/auth/register/", {"email": "sup@test.com", "password": PASSWORD, "role": "SUPPLIER"}, format="json"
         )
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["role"], "SUPPLIER")
+        self.assertEqual(response.data["role"], "CUSTOMER")
 
     def test_duplicate_email_is_rejected(self):
         make_user("dup@test.com")
         response = self.client.post(
-            f"{API}/auth/register/customer/", {"email": "DUP@test.com", "password": PASSWORD}, format="json"
+            f"{API}/auth/register/", {"email": "DUP@test.com", "password": PASSWORD}, format="json"
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("email", response.data["errors"])
 
     def test_weak_password_is_rejected(self):
         response = self.client.post(
-            f"{API}/auth/register/customer/", {"email": "weak@test.com", "password": "12345678"}, format="json"
+            f"{API}/auth/register/", {"email": "weak@test.com", "password": "12345678"}, format="json"
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("password", response.data["errors"])
 
     def test_bad_phone_is_rejected(self):
         response = self.client.post(
-            f"{API}/auth/register/customer/",
+            f"{API}/auth/register/",
             {"email": "p@test.com", "password": PASSWORD, "phone": "abc"},
             format="json",
         )
@@ -229,7 +231,7 @@ class RegistrationTests(BaseTest):
 
     def test_role_cannot_be_chosen_by_the_app(self):
         response = self.client.post(
-            f"{API}/auth/register/customer/",
+            f"{API}/auth/register/",
             {"email": "hacker@test.com", "password": PASSWORD, "role": "ADMIN"},
             format="json",
         )
@@ -438,9 +440,10 @@ class RolePermissionTests(BaseTest):
         self.supplier = client_for(make_user("s@test.com", role=User.Role.SUPPLIER))
         self.admin = client_for(make_admin())
 
-    def test_customer_profile_is_customer_only(self):
+    def test_customer_profile_is_for_customers_and_suppliers(self):
+        # Batch 10: a supplier is also a customer, so the customer side is open to them.
         self.assertEqual(self.customer.get(f"{API}/customer/profile/").status_code, 200)
-        self.assertEqual(self.supplier.get(f"{API}/customer/profile/").status_code, 403)
+        self.assertEqual(self.supplier.get(f"{API}/customer/profile/").status_code, 200)
         self.assertEqual(self.admin.get(f"{API}/customer/profile/").status_code, 403)
 
     def test_supplier_profile_is_supplier_only(self):

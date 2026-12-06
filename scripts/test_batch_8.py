@@ -39,8 +39,8 @@ from rest_framework.test import APIClient  # noqa: E402
 
 from accounts.models import SupplierProfile, User  # noqa: E402
 from event_requests.models import Connection, EventRequest, Lead  # noqa: E402
-from events import india_post  # noqa: E402
-from events.models import City, Pincode, State  # noqa: E402
+from locations import india_post  # noqa: E402
+from locations.models import City, Pincode, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from reviews.models import Review  # noqa: E402
 from support.models import Ticket  # noqa: E402

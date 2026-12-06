@@ -1,5 +1,6 @@
-CATALOG (events app) - ADMIN PANEL (#A)
-=======================================
+CATALOG (events app) + LOCATION MASTER (locations app) - ADMIN PANEL (#A)
+=========================================================================
+Batch 10: states, cities and pincodes moved to the locations app. The URLs did not change.
 
 Base URL: https://<your-domain>/api/v1
 Send: Authorization: Bearer <admin access token>

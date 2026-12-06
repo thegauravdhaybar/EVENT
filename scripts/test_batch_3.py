@@ -37,7 +37,8 @@ from rest_framework.test import APIClient  # noqa: E402
 from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
 from adminpanel.models import AuditLog  # noqa: E402
 from event_requests.models import Connection, EventRequest, Lead, RequestNote  # noqa: E402
-from events.models import Category, City, EventType, State  # noqa: E402
+from events.models import Category, EventType  # noqa: E402
+from locations.models import City, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from subscriptions.models import SubscriptionPlan, SupplierSubscription  # noqa: E402
 from subscriptions.services import activate_subscription, cancel_subscription  # noqa: E402
@@ -325,8 +326,10 @@ class CustomerRequestTests(BaseTest):
         self.assertEqual(Lead.objects.get(pk=lead_id).status, Lead.Status.CANCELLED)
 
     def test_role_separation(self):
+        # Batch 10: a supplier is also a customer and may use the customer APIs.
         supplier_try = self.photographer.post(f"{API}/customer/requests/search/", {}, format="json")
-        self.assertEqual(supplier_try.status_code, 403)
+        self.assertEqual(supplier_try.status_code, 200)
+        self.assertEqual(supplier_try.data["count"], 0)  # never sees other customers' requests
         customer_try = self.customer.post(f"{API}/admin/requests/search/", {}, format="json")
         self.assertEqual(customer_try.status_code, 403)
         customer_leads = self.customer.post(f"{API}/supplier/leads/search/", {}, format="json")

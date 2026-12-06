@@ -90,6 +90,7 @@ def create_review(customer, *, connection_id, rating, comment, delivered):
             request=event_request,
             review=review,
             priority=Ticket.Priority.HIGH,
+            role="CUSTOMER",  # a review is always written from the customer side
         )
 
     notify(

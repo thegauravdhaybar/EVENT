@@ -20,9 +20,9 @@ from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 
 from adminpanel.services import log_action
-from notifications.services import notify
+from notifications.services import notify, notify_admins
 from common.permissions import IsAdmin, IsCustomer, IsSupplier
-from events.locations import filter_by_location
+from locations.services import filter_by_location
 
 from . import services
 from .models import CustomerProfile, OTPChallenge, SupplierDocument, SupplierProfile, User
@@ -108,29 +108,25 @@ class RegisterOTPVerifyAPIView(APIView):
         })
 
 
-class CustomerRegisterAPIView(APIView):
+class RegisterAPIView(APIView):
     """
-    #C  POST /api/v1/auth/register/customer/  {"email", "password", "otp_token", "phone", "full_name"}
-    Sign-up step 3 -> a verified customer account.
+    #C #S  POST /api/v1/auth/register/  {"email", "password", "otp_token", "phone", "full_name"}
+    Sign-up step 3 -> a verified account. There is one sign-up for everyone: the
+    account starts as a customer. To sell, the user then applies as a supplier
+    with POST supplier/profile/ (the account is labeled SUPPLIER and keeps all
+    customer features).
     """
 
     authentication_classes = []
     permission_classes = [AllowAny]
     throttle_scope = "auth_register"
-    role = User.Role.CUSTOMER
 
     def post(self, request):
         serializer = RegisterInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        user = services.register_user(role=self.role, **serializer.validated_data)
+        user = services.register_user(**serializer.validated_data)
         return Response(UserSerializer(user, context={"request": request}).data, status=status.HTTP_201_CREATED)
-
-
-class SupplierRegisterAPIView(CustomerRegisterAPIView):
-    """#S  POST /api/v1/auth/register/supplier/  {"email", "password", "otp_token", "phone"}  (sign-up step 3)"""
-
-    role = User.Role.SUPPLIER
 
 
 # ===========================================================================
@@ -403,13 +399,22 @@ class CustomerProfileAPIView(APIView):
 class SupplierProfileAPIView(APIView):
     """
     #S  GET   /api/v1/supplier/profile/  -> my business profile
-    #S  POST  /api/v1/supplier/profile/  -> create it once (status PENDING): business_name, city_id, pincode required
+    #C #S POST /api/v1/supplier/profile/  -> APPLY as a supplier, once (status PENDING):
+              business_name, city_id, pincode required. A customer may call it: the
+              account becomes SUPPLIER and keeps every customer API. The answer also
+              has "user" and "tokens" (new access + refresh with the new role).
     #S  PATCH /api/v1/supplier/profile/  -> update it
     approval_status is changed only by admin. When a REJECTED supplier edits
     the profile, it goes back to PENDING so admin reviews it again.
     """
 
     permission_classes = [IsSupplier]
+
+    def get_permissions(self):
+        # Applying (POST) is open to customers; reading and editing need the SUPPLIER label.
+        if self.request.method == "POST":
+            return [IsCustomer()]
+        return super().get_permissions()
 
     def get_profile(self, request):
         return (
@@ -431,23 +436,31 @@ class SupplierProfileAPIView(APIView):
         return Response(SupplierProfileSerializer(profile, context={"request": request}).data)
 
     def post(self, request):
-        if self.get_profile(request) is not None:
-            return Response(
-                {"message": "Your supplier profile already exists.", "errors": {}},
-                status=status.HTTP_409_CONFLICT,
-            )
-
         serializer = SupplierProfileInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         try:
-            profile = SupplierProfile.objects.create(user=request.user, **serializer.validated_data)
+            profile = services.apply_as_supplier(request.user, serializer.validated_data)
         except IntegrityError:  # Two create requests at the same moment.
+            profile = None
+        if profile is None:
             return Response(
                 {"message": "Your supplier profile already exists.", "errors": {}},
                 status=status.HTTP_409_CONFLICT,
             )
-        return Response(SupplierProfileSerializer(profile, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+        user = User.objects.select_related("supplier_profile").get(pk=request.user.pk)
+        notify_admins(
+            kind="supplier.applied",
+            title=f"New supplier application: {profile.business_name}"[:150],
+            body=f"{user.email} applied to become a supplier. Review the profile and KYC documents.",
+            data={"supplier_id": profile.pk},
+        )
+        data = SupplierProfileSerializer(profile, context={"request": request}).data
+        # The account is now labeled SUPPLIER. New tokens carry the new role.
+        data["user"] = UserSerializer(user, context={"request": request}).data
+        data["tokens"] = services.create_tokens_for_user(user)
+        return Response(data, status=status.HTTP_201_CREATED)
 
     def patch(self, request):
         profile = self.get_profile(request)
@@ -673,7 +686,7 @@ class AdminUserSearchAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         filters = serializer.validated_data
 
-        users = User.objects.order_by("-date_joined")
+        users = User.objects.select_related("supplier_profile").order_by("-date_joined")
         if filters.get("role"):
             users = users.filter(role=filters["role"])
         if filters.get("is_active") is not None:

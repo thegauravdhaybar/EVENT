@@ -2,9 +2,10 @@
 from rest_framework import serializers
 
 from common.storage.s3 import file_url
-from events.locations import LocationFilterInputSerializer
-from events.models import Category, City, EventType
-from events.serializers import CitySerializer as EventsCitySerializer
+from events.models import Category, EventType
+from locations.models import City
+from locations.serializers import CitySerializer as LocationCitySerializer
+from locations.services import LocationFilterInputSerializer
 
 from .models import Listing
 
@@ -35,7 +36,7 @@ class NamedItemSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
 
 
-CitySerializer = EventsCitySerializer  # {id, name, state, state_id, state_code}
+CitySerializer = LocationCitySerializer  # {id, name, state, state_id, state_code}
 
 
 class ListingCardSerializer(serializers.Serializer):

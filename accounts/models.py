@@ -2,7 +2,7 @@ from django.conf import settings
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 
-from events.models import pincode_validator
+from locations.models import pincode_validator
 
 
 class UserManager(BaseUserManager):
@@ -61,7 +61,7 @@ class CustomerProfile(models.Model):
     )
     full_name = models.CharField(max_length=150, blank=True)
     city = models.ForeignKey(
-        "events.City", on_delete=models.SET_NULL, null=True, blank=True, related_name="customer_profiles"
+        "locations.City", on_delete=models.SET_NULL, null=True, blank=True, related_name="customer_profiles"
     )
     address = models.TextField(blank=True)
     pincode = models.CharField(max_length=6, blank=True, validators=[pincode_validator])
@@ -88,7 +88,7 @@ class SupplierProfile(models.Model):
     owner_name = models.CharField(max_length=150, blank=True)
     # Required in the API. Null only for old rows whose text city did not match the master.
     city = models.ForeignKey(
-        "events.City", on_delete=models.PROTECT, null=True, blank=True, related_name="supplier_profiles"
+        "locations.City", on_delete=models.PROTECT, null=True, blank=True, related_name="supplier_profiles"
     )
     address = models.TextField(blank=True)
     pincode = models.CharField(max_length=6, blank=True, validators=[pincode_validator])

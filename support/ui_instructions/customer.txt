@@ -9,6 +9,8 @@ PURPOSE
   same ticket (a chat). Notifications: kind "ticket.reply" (data: ticket_id, status) when
   our team answers, "ticket.status" when the status changes.
   A review with "Was it delivered? = No" opens a ticket by itself (category DELIVERY).
+  Batch 10: a supplier account can use these too (customer view). Tickets opened here
+  only show here; tickets opened from supplier/support/... only show there.
 
 CATEGORIES   PAYMENT, REQUEST, DELIVERY, LISTING, ACCOUNT, OTHER
 STATUS       OPEN -> IN_PROGRESS -> WAITING_FOR_USER ("Waiting for your reply") -> RESOLVED -> CLOSED

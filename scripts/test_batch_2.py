@@ -37,7 +37,8 @@ from rest_framework.test import APIClient  # noqa: E402
 
 from accounts.models import SupplierProfile, User  # noqa: E402
 from adminpanel.models import AuditLog  # noqa: E402
-from events.models import Category, City, EventType, State  # noqa: E402
+from events.models import Category, EventType  # noqa: E402
+from locations.models import City, State  # noqa: E402
 from listings.models import Listing, ListingMedia  # noqa: E402
 from subscriptions.models import SubscriptionPlan, SupplierSubscription  # noqa: E402
 from subscriptions.services import activate_subscription  # noqa: E402

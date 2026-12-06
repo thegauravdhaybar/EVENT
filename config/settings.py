@@ -64,6 +64,7 @@ INSTALLED_APPS = [
     # Project apps
     "accounts",
     "events",
+    "locations",
     "adminpanel",
     "subscriptions",
     "listings",

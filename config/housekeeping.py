@@ -78,7 +78,7 @@ def run_for_user(user):
             if profile:
                 expire_finished_subscriptions(supplier=profile)
                 send_renewal_reminders(supplier=profile)
-        elif user.role == "CUSTOMER":
+        if user.role in ("CUSTOMER", "SUPPLIER"):  # a supplier is also a customer
             from event_requests.services import close_past_requests
 
             close_past_requests(customer=user)

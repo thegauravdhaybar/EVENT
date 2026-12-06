@@ -1,5 +1,5 @@
-CATALOG + LOCATION (events app) - CUSTOMER APP / WEBSITE (#C)
-=============================================================
+CATALOG (events app) + LOCATION (locations app) - CUSTOMER APP / WEBSITE (#C)
+=============================================================================
 
 Base URL: https://<your-domain>/api/v1
 These APIs are public (no token needed). Cache the result for the session.

@@ -12,8 +12,7 @@ urlpatterns = [
     # ---- Public: registration (send OTP -> verify OTP -> register) ---------
     path("auth/register/otp/send/", views.RegisterOTPSendAPIView.as_view(), name="auth-register-otp-send"),  # S C
     path("auth/register/otp/verify/", views.RegisterOTPVerifyAPIView.as_view(), name="auth-register-otp-verify"),  # S C
-    path("auth/register/customer/", views.CustomerRegisterAPIView.as_view(), name="auth-register-customer"),  # C
-    path("auth/register/supplier/", views.SupplierRegisterAPIView.as_view(), name="auth-register-supplier"),  # S
+    path("auth/register/", views.RegisterAPIView.as_view(), name="auth-register"),  # S C  (one sign-up for everyone)
 
     # ---- #A #S #C: login and tokens ---------------------------------------
     path("auth/login/", views.LoginAPIView.as_view(), name="auth-login"),
@@ -35,7 +34,7 @@ urlpatterns = [
     # ---- #C customer -------------------------------------------------------
     path("customer/profile/", views.CustomerProfileAPIView.as_view(), name="customer-profile"),
 
-    # ---- #S supplier -------------------------------------------------------
+    # ---- #S supplier (POST = a customer applies to become a supplier) -------
     path("supplier/profile/", views.SupplierProfileAPIView.as_view(), name="supplier-profile"),
     path("supplier/kyc-documents/", views.SupplierDocumentListAPIView.as_view(), name="supplier-kyc-documents"),
     path("supplier/kyc-documents/upload/", views.SupplierDocumentUploadAPIView.as_view(), name="supplier-kyc-document-upload"),

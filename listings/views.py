@@ -18,8 +18,8 @@ from accounts.models import SupplierProfile
 from adminpanel.services import log_action
 from notifications.services import notify
 from common.permissions import IsAdmin, IsSupplier
-from events.locations import filter_by_location
 from events.models import Category
+from locations.services import filter_by_location
 
 from reviews.services import with_supplier_rating
 

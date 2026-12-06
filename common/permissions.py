@@ -3,7 +3,8 @@ Role permissions used by every app.
 
     #A  IsAdmin     -> admin panel APIs
     #S  IsSupplier  -> supplier app APIs
-    #C  IsCustomer  -> customer app APIs
+    #C  IsCustomer  -> customer app APIs (customers AND suppliers: every supplier
+                       is also a customer and can switch to the customer view)
 
 Use them on an APIView like this:
 
@@ -39,5 +40,6 @@ class IsSupplier(HasRole):
 
 
 class IsCustomer(HasRole):
-    allowed_roles = ("CUSTOMER",)
+    # A supplier is a customer who also applied to sell, so they keep every customer API.
+    allowed_roles = ("CUSTOMER", "SUPPLIER")
     message = "Only customers can use this API."

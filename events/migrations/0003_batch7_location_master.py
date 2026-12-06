@@ -23,7 +23,7 @@ def make_code(name, used):
 
 
 def states_from_text(apps, schema_editor):
-    from events.india_states import INDIA_STATES
+    from locations.india_states import INDIA_STATES
 
     State = apps.get_model("events", "State")
     City = apps.get_model("events", "City")

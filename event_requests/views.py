@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 from accounts.models import User
 from adminpanel.services import log_action
 from common.permissions import IsAdmin, IsCustomer, IsSupplier
-from events.locations import check_pincode, filter_by_location
+from locations.services import check_pincode, filter_by_location
 
 from . import services
 from .models import Connection, EventRequest, EventRequestItem, Lead, RequestNote
@@ -215,7 +215,9 @@ class MyItemAddAPIView(APIView):
                 {"message": "A request can have at most 30 services.", "errors": {}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        listing = services.check_preferred_listing(data.get("preferred_listing_id"), data["category_id"])
+        listing = services.check_preferred_listing(
+            data.get("preferred_listing_id"), data["category_id"], customer=request.user
+        )
 
         EventRequestItem.objects.create(
             request=event_request,
@@ -241,7 +243,9 @@ class MyItemUpdateAPIView(APIView):
         services.require_draft(item.request)
 
         if "preferred_listing_id" in data:
-            item.preferred_listing = services.check_preferred_listing(data["preferred_listing_id"], item.category_id)
+            item.preferred_listing = services.check_preferred_listing(
+                data["preferred_listing_id"], item.category_id, customer=request.user
+            )
         if "quantity" in data:
             item.quantity = data["quantity"]
         if "notes" in data:

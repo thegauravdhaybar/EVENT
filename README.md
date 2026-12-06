@@ -80,6 +80,7 @@ Razorpay and S3 are faked in tests, so no keys or internet are needed.
 | test_batch_5.py | dashboard, reports, CSV, Swagger, security checks, one full end-to-end flow |
 | test_batch_6.py | no-worker delivery + housekeeping, notification delete, auto-complete, reviews, support tickets, new reports, supplier dashboard |
 | test_batch_9.py | sign-up with email OTP first (send, verify, register), token rules, forgot password |
+| test_batch_10.py | one sign-up, apply as supplier, supplier on the customer side, no leads on own request, locations app |
 | test_batch_8.py | load_pincodes (India Post directory), seed_demo (demo logins + data, clear, refuses on live) |
 | test_batch_7.py | location master: states, cities, pincodes, bulk insert + CSV upload + sample, venue address, profile city + pincode, site-wide state/city filter |
 
@@ -88,9 +89,11 @@ Razorpay and S3 are faked in tests, so no keys or internet are needed.
 ```
 config/          settings (all from .env), urls, housekeeping (time-based jobs without a worker),
                  optional celery app, Swagger schema, health check
-common/          only: storage/s3.py (file storage), permissions.py (roles), exceptions.py (error format)
+common/          storage/s3.py (file storage), permissions.py (roles), exceptions.py (error format),
+                 admin_crud.py (shared admin list/create/detail/update/delete views for master data)
 accounts/        users, login (JWT), OTP, profiles, profile photo, supplier KYC, admin user/supplier review
-events/          catalog: categories, event types, location master (states -> cities -> pincodes), bulk / CSV import
+events/          catalog: categories, event types
+locations/       location master (states -> cities -> pincodes), bulk / CSV import, India Post pincode loader
 subscriptions/   plans, supplier subscriptions, reminders, expiry
 listings/        supplier listings, photos/videos, admin approval, public browse
 event_requests/  customer requests, admin inbox, leads, connections, auto-complete, supplier dashboard
@@ -115,12 +118,15 @@ The `BATCH_N_NOTES.md` files explain what each delivery added.
 - Simple lists use `GET`. Lists with filters use `POST .../search/` with
   `{"page", "page_size", ...filters}` and return `{"count", "page", "page_size", "total_pages", "results"}`.
 - Each role has its own URLs: `admin/...`, `supplier/...` and `customer/...`. Using another role's URL gives 403.
+  Exception: a supplier is also a customer, so a SUPPLIER account may use every `customer/...` URL.
 - Errors always look like `{"message": "text to show", "errors": {"field": ["..."]}}`.
 - Status codes: 400 wrong input, 401 not logged in or token expired (refresh it), 403 wrong role,
   404 not found or not yours, 409 not allowed in the current status, 429 too many requests.
 - Sign-up: `POST auth/register/otp/send/ {"email"}` → `POST auth/register/otp/verify/ {"email", "otp"}`
-  (returns `otp_token`) → `POST auth/register/customer/` or `.../supplier/` with `otp_token`. The account
-  starts verified. `REGISTER_OTP_REQUIRED=false` in `.env` makes the token optional.
+  (returns `otp_token`) → `POST auth/register/` with `otp_token`. The account starts verified and is a
+  customer. `REGISTER_OTP_REQUIRED=false` in `.env` makes the token optional.
+- Become a supplier: a logged-in customer sends `POST supplier/profile/` (business profile). The account is
+  labeled SUPPLIER (approval PENDING), keeps all customer features, and gets new tokens in the answer.
 - Forgot password: `POST auth/password/forgot/ {"email"}` (emails a code) → `POST auth/password/reset/ {"email", "otp", "new_password"}`.
 - Login: `POST auth/login/` returns `access` (15 min) and `refresh` (7 days).
   `POST auth/token/refresh/` returns a new pair, and the old refresh token stops working.
@@ -266,8 +272,9 @@ For push, put the Firebase key at `./secrets/firebase.json` (section 7).
 
 ## 11. Location master (states, cities, pincodes)
 
-- `State` (name, code e.g. MH, GST code e.g. 27) -> `City` -> `Pincode` (6 digits + area name), all in `events`.
-  Rules and bulk import code: `events/locations.py`.
+- `State` (name, code e.g. MH, GST code e.g. 27) -> `City` -> `Pincode` (6 digits + area name), all in the
+  `locations` app (moved from `events` in batch 10; the tables are still named `events_state`, `events_city`,
+  `events_pincode`). Rules and bulk import code: `locations/services.py`.
 - `python manage.py seed_catalog` adds all 36 states / UTs with GST codes (safe to re-run).
 - Load cities and pincodes from the admin panel: download the sample CSV
   (`GET admin/catalog/<states|cities|pincodes>/csv-sample/`), fill it, upload it

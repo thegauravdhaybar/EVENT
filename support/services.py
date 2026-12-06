@@ -55,19 +55,21 @@ def check_attachment(uploaded_file):
 # ---------------------------------------------------------------------------
 
 def open_ticket(user, *, subject, category, message, request=None, review=None, attachment=None,
-                priority=Ticket.Priority.NORMAL):
+                priority=Ticket.Priority.NORMAL, role=None):
+    """role: the side of the app the ticket is opened from (CUSTOMER / SUPPLIER). Default: the account's role."""
+    role = role or user.role
     check_attachment(attachment)
     now = timezone.now()
     with transaction.atomic():
         ticket = Ticket.objects.create(
-            user=user, role=user.role, subject=subject, category=category, priority=priority,
+            user=user, role=role, subject=subject, category=category, priority=priority,
             request=request, review=review, last_message_at=now,
         )
         _add_message(ticket, author=user, text=message, is_staff=False, attachment=attachment)
     notify_admins(
         kind="ticket.new",
         title=f"New ticket #{ticket.pk}: {subject}"[:150],
-        body=f"{user.email} ({user.role.lower()}) - {Ticket.Category(category).label}",
+        body=f"{user.email} ({role.lower()}) - {Ticket.Category(category).label}",
         data={"ticket_id": ticket.pk},
     )
     return ticket

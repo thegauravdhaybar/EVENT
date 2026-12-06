@@ -49,7 +49,8 @@ from adminpanel.models import AuditLog  # noqa: E402
 from common.permissions import IsAdmin, IsCustomer, IsSupplier  # noqa: E402
 from config import housekeeping  # noqa: E402
 from event_requests.models import Connection, EventRequest, Lead, RequestStatusHistory  # noqa: E402
-from events.models import Category, City, EventType, State  # noqa: E402
+from events.models import Category, EventType  # noqa: E402
+from locations.models import City, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from notifications.models import DeviceToken, Notification  # noqa: E402
 from notifications.services import notify, notify_admins, retry_unsent  # noqa: E402

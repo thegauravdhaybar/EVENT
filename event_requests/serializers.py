@@ -3,8 +3,9 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from common.storage.s3 import file_url
-from events.locations import LocationFilterInputSerializer, check_pincode
-from events.models import Category, City, EventType
+from events.models import Category, EventType
+from locations.models import City
+from locations.services import LocationFilterInputSerializer, check_pincode
 
 from .models import EventRequest, Lead
 

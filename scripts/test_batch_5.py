@@ -47,7 +47,8 @@ from adminpanel.exports import safe_cell  # noqa: E402
 from adminpanel.models import AuditLog  # noqa: E402
 from common.permissions import IsAdmin, IsCustomer, IsSupplier  # noqa: E402
 from event_requests.models import Connection, EventRequest, Lead  # noqa: E402
-from events.models import Category, City, EventType, State  # noqa: E402
+from events.models import Category, EventType  # noqa: E402
+from locations.models import City, State  # noqa: E402
 from listings.models import Listing  # noqa: E402
 from notifications.models import Notification  # noqa: E402
 from payments.models import PaymentOrder  # noqa: E402
@@ -346,8 +347,7 @@ def all_api_views():
 
 PUBLIC_URLS = {
     "api/v1/health/",
-    "api/v1/auth/register/customer/",
-    "api/v1/auth/register/supplier/",
+    "api/v1/auth/register/",
     "api/v1/auth/register/otp/send/",
     "api/v1/auth/register/otp/verify/",
     "api/v1/auth/login/",
@@ -456,10 +456,10 @@ class FullFlowTest(BaseTest):
         ).data
         self.assertTrue(all(item.get("id") for item in (category, event_type, city, plan)))
 
-        # --- Supplier registers, fills profile, uploads KYC ---------------
+        # --- Supplier registers, applies (business profile), uploads KYC ---
         anon = APIClient()
         registered = anon.post(
-            f"{API}/auth/register/supplier/",
+            f"{API}/auth/register/",
             {"email": "studio@test.com", "password": PASSWORD, "phone": "+919822222222",
              "otp_token": otp_token_for(anon, "studio@test.com")},
             format="json",
@@ -515,7 +515,7 @@ class FullFlowTest(BaseTest):
 
         # --- Customer registers and browses ------------------------------
         anon.post(
-            f"{API}/auth/register/customer/",
+            f"{API}/auth/register/",
             {"email": "asha@test.com", "password": PASSWORD, "full_name": "Asha", "phone": "+919811111111",
              "otp_token": otp_token_for(anon, "asha@test.com")},
             format="json",

@@ -13,6 +13,7 @@ urlpatterns = [
     path("api/v1/health/", HealthCheckAPIView.as_view(), name="health"),
     path("api/v1/", include("accounts.urls")),
     path("api/v1/", include("events.urls")),
+    path("api/v1/", include("locations.urls")),
     path("api/v1/", include("adminpanel.urls")),
     path("api/v1/", include("subscriptions.urls")),
     path("api/v1/", include("listings.urls")),

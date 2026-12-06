@@ -17,7 +17,7 @@ from rest_framework_simplejwt.token_blacklist.models import (
 )
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import CustomerProfile, OTPChallenge, SupplierDocument, User
+from .models import CustomerProfile, OTPChallenge, SupplierDocument, SupplierProfile, User
 
 
 # ---------------------------------------------------------------------------
@@ -25,9 +25,10 @@ from .models import CustomerProfile, OTPChallenge, SupplierDocument, User
 # ---------------------------------------------------------------------------
 
 @transaction.atomic
-def register_user(*, email, password, role, phone="", full_name="", otp_token=""):
+def register_user(*, email, password, phone="", full_name="", otp_token=""):
     """
-    Create the user. Customers also get an empty profile straight away.
+    Create the user. Everyone signs up as a customer and gets a customer profile
+    straight away; a customer becomes a supplier later with apply_as_supplier().
     With an otp_token (from auth/register/otp/verify/) the email is already proven:
     the account starts verified and the OTP row is linked to the new user.
     """
@@ -38,15 +39,33 @@ def register_user(*, email, password, role, phone="", full_name="", otp_token=""
         email=email,
         password=password,
         phone=phone,
-        role=role,
+        role=User.Role.CUSTOMER,
         is_verified=challenge is not None,
     )
     if challenge is not None:
         challenge.user = user
         challenge.save(update_fields=["user", "updated_at"])
-    if role == User.Role.CUSTOMER:
-        CustomerProfile.objects.create(user=user, full_name=full_name)
+    # Every account is a customer account, suppliers included.
+    CustomerProfile.objects.create(user=user, full_name=full_name)
     return user
+
+
+@transaction.atomic
+def apply_as_supplier(user, data):
+    """
+    Customer -> supplier. Creates the supplier profile (PENDING, admin reviews it)
+    and labels the account SUPPLIER. The account keeps its customer profile and
+    every customer API. Returns the new profile, or None if the user already has one.
+    """
+    user = User.objects.select_for_update().get(pk=user.pk)
+    if SupplierProfile.objects.filter(user=user).exists():
+        return None
+    profile = SupplierProfile.objects.create(user=user, **data)
+    if user.role != User.Role.SUPPLIER:
+        user.role = User.Role.SUPPLIER
+        user.save(update_fields=["role"])
+    CustomerProfile.objects.get_or_create(user=user)
+    return profile
 
 
 def create_tokens_for_user(user):

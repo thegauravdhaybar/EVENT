@@ -8,8 +8,9 @@ lists with the admin bulk / CSV upload APIs.
 """
 from django.core.management.base import BaseCommand
 
-from events.india_states import INDIA_STATES
-from events.models import Category, City, EventType, State
+from events.models import Category, EventType
+from locations.india_states import INDIA_STATES
+from locations.models import City, State
 
 CATEGORIES = [
     "Photography", "Videography", "Band", "DJ", "Decoration", "Catering",
