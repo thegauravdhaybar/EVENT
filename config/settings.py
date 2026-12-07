@@ -11,6 +11,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from corsheaders.defaults import default_headers
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
@@ -49,6 +51,8 @@ if not DEBUG and (len(SECRET_KEY) < 50 or SECRET_KEY.startswith(("change-me", "d
         'python -c "import secrets; print(secrets.token_urlsafe(50))"'
     )
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+
+CORS_ALLOW_HEADERS = (*default_headers, "ngrok-skip-browser-warning")
 
 # The Django admin website is NOT used. The admin panel is a separate frontend
 # that calls the #A APIs. createsuperuser still works (it comes from auth).

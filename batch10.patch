@@ -1,0 +1,4062 @@
+From 9772813b52555fe074f64e11b43c0ca0bf716c51 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 11:54:26 +0000
+Subject: [PATCH] Batch 10: one sign-up for everyone, apply as supplier,
+ locations app
+
+- auth/register/ for everyone; customers apply as suppliers via POST supplier/profile/
+- suppliers keep all customer APIs; no picking or leads on own listing
+- support tickets kept apart by app side
+- State/City/Pincode moved to a new locations app (state-only migrations, same tables and URLs)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018UVqx5SBhCW4MgNjWLKZAo
+---
+ BATCH_10_NOTES.md         
+                     | 154 ++++++
+ README.md                                     |  19 +-
+ ...0007_batch10_supplier_customer_profiles.py |  40 ++
+ .../0008_batch10_city_to_locations.py         |  44 ++
+ accounts/models.py                            |   6 +-
+ accounts/serializers.py                       |  21 +-
+ accounts/services.py                          |  31 +-
+ accounts/ui_instructions/customer.txt         |  17 +-
+ accounts/ui_instructions/supplier.txt         |  29 +-
+ accounts/urls.py                              |   5 +-
+ accounts/views.py                             |  59 +-
+ adminpanel/exports.py                         |   2 +-
+ adminpanel/management/commands/seed_demo.py   |   3 +-
+ common/admin_crud.py                          | 130 +++++
+ common/permissions.py                         |   6 +-
+ config/housekeeping.py                        |   2 +-
+ config/settings.py                            |   1 +
+ config/urls.py                                |   1 +
+ .../0004_batch10_city_to_locations.py         |  31 ++
+ event_requests/models.py                      |   4 +-
+ event_requests/serializers.py                 |   5 +-
+ event_requests/services.py                    |  14 +-
+ event_requests/views.py                       |  10 +-
+ events/management/commands/seed_catalog.py    |   5 +-
+ .../migrations/0003_batch7_location_master.py |   2 +-
+ .../0004_batch10_move_locations_out.py        |  33 ++
+ events/models.py                              |  67 +--
+ events/serializers.py                         | 141 -----
+ events/ui_instructions/admin.txt              |   5 +-
+ events/ui_instructions/customer.txt           |   4 +-
+ events/urls.py                                |  35 +-
+ events/views.py                               | 503 +-----------------
+ .../0002_batch10_city_to_locations.py         |  26 +
+ listings/models.py                            |   2 +-
+ listings/serializers.py                       |   9 +-
+ listings/views.py                             |   2 +-
+ locations/__init__.py                         |   0
+ locations/apps.py                             |   6 +
+ {events => locations}/india_post.py           |   0
+ {events => locations}/india_states.py         |   0
+ locations/management/__init__.py              |   0
+ locations/management/commands/__init__.py     |   0
+ .../management/commands/load_pincodes.py      |   2 +-
+ locations/migrations/0001_initial.py          | 155 ++++++
+ locations/migrations/__init__.py              |   0
+ locations/models.py                           |  73 +++
+ locations/serializers.py                      | 144 +++++
+ events/locations.py => locations/services.py  |   0
+ locations/urls.py                             |  46 ++
+ locations/views.py                            | 408 ++++++++++++++
+ notifications/ui_instructions/customer.txt    |   3 +
+ reviews/services.py                           |   1 +
+ scripts/test_all.py                           |   2 +-
+ scripts/test_batch_1.py                       |  27 +-
+ scripts/test_batch_10.py                      | 393 ++++++++++++++
+ scripts/test_batch_2.py                       |   3 +-
+ scripts/test_batch_3.py                       |   7 +-
+ scripts/test_batch_4.py                       |   3 +-
+ scripts/test_batch_5.py                       |  12 +-
+ scripts/test_batch_6.py                       |   3 +-
+ scripts/test_batch_7.py                       |   3 +-
+ scripts/test_batch_8.py                       |   4 +-
+ scripts/test_batch_9.py                       |  13 +-
+ support/services.py                           |   8 +-
+ support/ui_instructions/customer.txt          |   2 +
+ support/urls.py                               |  14 +-
+ support/views.py                              |  57 +-
+ 67 files changed, 1982 insertions(+), 875 deletions(-)
+ create mode 100644 BATCH_10_NOTES.md
+ create mode 100644 accounts/migrations/0007_batch10_supplier_customer_profiles.py
+ create mode 100644 accounts/migrations/0008_batch10_city_to_locations.py
+ create mode 100644 common/admin_crud.py
+ create mode 100644 event_requests/migrations/0004_batch10_city_to_locations.py
+ create mode 100644 events/migrations/0004_batch10_move_locations_out.py
+ create mode 100644 listings/migrations/0002_batch10_city_to_locations.py
+ create mode 100644 locations/__init__.py
+ create mode 100644 locations/apps.py
+ rename {events => locations}/india_post.py (100%)
+ rename {events => locations}/india_states.py (100%)
+ create mode 100644 locations/management/__init__.py
+ create mode 100644 locations/management/commands/__init__.py
+ rename {events => locations}/management/commands/load_pincodes.py (99%)
+ create mode 100644 locations/migrations/0001_initial.py
+ create mode 100644 locations/migrations/__init__.py
+ create mode 100644 locations/models.py
+ create mode 100644 locations/serializers.py
+ rename events/locations.py => locations/services.py (100%)
+ create mode 100644 locations/urls.py
+ create mode 100644 locations/views.py
+ create mode 100644 scripts/test_batch_10.py
+
+diff --git a/BATCH_10_NOTES.md b/BATCH_10_NOTES.md
+new file mode 100644
+index 0000000..dbbf5b6
+--- /dev/null
++++ b/BATCH_10_NOTES.md
+@@ -0,0 +1,154 @@
++# Batch 10: one sign-up for everyone + locations app
++
++Two changes in one delivery:
++
++1. **One registration.** Everyone signs up the same way and is a customer. A customer can
++   **apply to become a supplier**. The account is then labeled `SUPPLIER` and **keeps every
++   customer feature**, so in the app a supplier can switch to the customer view, browse and order.
++   A supplier can never pick, or get a lead for, **their own listing on their own request**.
++2. **Locations app.** `State`, `City` and `Pincode` moved from `events` into a new `locations` app.
++   **No data moves and no table changes.** The tables keep their names, and every URL stays the same.
++
++5 migrations, all safe to run on a live database. 1 new API (`auth/register/`). The 2 old sign-up
++URLs (`auth/register/customer/`, `auth/register/supplier/`) are **removed** (no app uses them yet).
++
++```
++python manage.py migrate
++```
++
++## 1. One sign-up, apply as a supplier
++
++```
++1. POST auth/register/otp/send/     {"email"}              -> code emailed           (same as batch 9)
++2. POST auth/register/otp/verify/   {"email", "otp"}       -> {"otp_token"}          (same as batch 9)
++3. POST auth/register/              {"email", "password", "otp_token", "phone"?, "full_name"?}
++                                                          -> account, role CUSTOMER, customer profile made
++--- later, logged in, "Become a supplier" ---
++4. POST supplier/profile/           {"business_name", "city_id", "pincode", "owner_name"?, "address"?, "about"?}
++                                                          -> supplier profile PENDING, account role SUPPLIER,
++                                                             + "user" and "tokens" (new access + refresh)
++5. KYC upload, admin approval, plan, listings             (unchanged)
++```
++
++- **`auth/register/`** is the only sign-up URL. It always makes a CUSTOMER (a `role` sent in the body is
++  ignored). `auth/register/customer/` and `auth/register/supplier/` were removed and now answer 404.
++  Removed code: the 2 URL entries in `accounts/urls.py`, `CustomerRegisterAPIView` and
++  `SupplierRegisterAPIView` in `accounts/views.py`, and the `role` argument of `services.register_user()`.
++- **Applying** reuses `POST supplier/profile/`. Any logged-in customer may call it now; before, only
++  SUPPLIER accounts could. It:
++  - creates the supplier profile with status `PENDING` (admin reviews it as before),
++  - sets `user.role = SUPPLIER`,
++  - sends admins a notification (`kind: "supplier.applied"`, `data.supplier_id`),
++  - returns the profile plus `user` and `tokens`. The app should replace its saved tokens, because the
++    role is inside the token. Old tokens keep working too, because permissions read the role from the database.
++  - answers 409 when the user already applied.
++- `GET/PATCH supplier/profile/`, KYC, listings, leads, plans and payments still need the SUPPLIER label.
++  A customer who has not applied gets 403 there, so the app can show "Become a supplier".
++- **The user object** (login, `auth/me/`, register) has 3 new fields:
++  - `is_customer`: true for CUSTOMER and SUPPLIER
++  - `is_supplier`: true for SUPPLIER
++  - `supplier_status`: `null` (never applied), `PENDING`, `APPROVED`, `REJECTED` or `BLOCKED`
++
++## 2. A supplier is also a customer
++
++- `IsCustomer` (`common/permissions.py`) now allows **CUSTOMER and SUPPLIER**. Every `customer/...` API
++  works for a supplier account: profile, event requests, reviews, notifications and support. A blocked
++  or rejected supplier keeps the customer side.
++- **Own request rule.** When a supplier orders as a customer:
++  - picking their own listing as `preferred_listing_id` gives 400 `errors.preferred_listing_id`
++    ("You cannot choose your own listing.")
++  - `admin/requests/suggest-suppliers/` leaves out the customer's own listings, and
++    `admin/requests/send-to-suppliers/` refuses them (400). So they can never get a lead,
++    a connection or a review on their own request.
++- **Support tickets** follow the side of the app they were opened from, not the account. Tickets opened
++  under `customer/support/...` are saved as role CUSTOMER and only show under `customer/support/...`.
++  The same holds for `supplier/support/...`. A ticket from a review ("not delivered") is always CUSTOMER.
++- **Notifications** belong to the user, so a supplier sees the same inbox under `customer/notifications/...`
++  and `supplier/notifications/...`. Filter by `kind` in the app if you want each view to show only its own.
++- **Housekeeping** for a supplier now also closes their past customer requests.
++- **Admin exports:** a supplier's name in the users export comes from their customer profile if one is set.
++- **Admin counts** (dashboard "customers" / "suppliers") still count by label. "customers" means accounts
++  that have not applied as a supplier.
++
++### Migration `accounts/0007_batch10_supplier_customer_profiles`
++Every existing supplier account gets a customer profile, if it has none. The supplier profile's owner
++name, city, address and pincode are copied in as a starting point. Going back leaves those profiles in place.
++
++## 3. Locations app
++
++| Before | Now |
++|---|---|
++| `events.models.State / City / Pincode` | `locations.models.State / City / Pincode` |
++| `events.models.pincode_validator`, `PINCODE_REGEX` | `locations.models...` |
++| `events/locations.py` | `locations/services.py` |
++| `events/india_post.py`, `events/india_states.py` | `locations/india_post.py`, `locations/india_states.py` |
++| `events/management/commands/load_pincodes.py` | `locations/management/commands/load_pincodes.py` (same command) |
++| location views, serializers, URLs in `events/` | `locations/views.py`, `serializers.py`, `urls.py` |
++| shared admin CRUD base views in `events/views.py` | `common/admin_crud.py` (used by both apps) |
++
++- **URLs are unchanged** (`catalog/states/`, `catalog/cities/search/`, `catalog/pincodes/lookup/`,
++  `admin/catalog/{states,cities,pincodes}/...`), so the apps and the admin panel need no change.
++- **Tables are unchanged.** The models set `db_table` to the old names (`events_state`, `events_city`,
++  `events_pincode`). Every foreign key from profiles, requests and listings keeps pointing at the same rows.
++- The migrations are "state only" (`SeparateDatabaseAndState`): Django is told the models moved, and
++  no SQL is run on these tables:
++  - `locations/0001_initial`: takes the 3 models and renames their content types from `events` to `locations`
++    (permissions and the admin audit log follow)
++  - `accounts/0008`, `event_requests/0004`, `listings/0002`: point the city links to `locations.City`
++  - `events/0004`: drops the 3 models from the events app (the tables stay)
++- Tested on a database seeded with `seed_demo`: migrate forward, migrate back to batch 9, and forward
++  again. Nothing was lost.
++- `events/0003_batch7_location_master` now imports `locations.india_states` (the file moved). The migration
++  itself is unchanged.
++
++## Frontend changes
++
++- **Mobile app (one app for both):** sign-up calls `auth/register/`. Add "Become a supplier", which opens
++  the business profile form and sends `POST supplier/profile/`, then saves the new `tokens`. When
++  `user.is_supplier` is true, show a "Switch to customer / supplier view" toggle. Use `supplier_status`
++  for the review banner. See `accounts/ui_instructions/customer.txt` (new "ONE APP, ONE ACCOUNT" section)
++  and `supplier.txt` (sections 1-3).
++- Remove "Please use the supplier app / customer app" checks on login.
++- Admin panel: nothing changes. There is a new notification kind, `supplier.applied`.
++
++## Tests
++
++- New `scripts/test_batch_10.py` (26 tests): register, old URLs give 404, apply (role, tokens, 409, bad form, admin
++  notified, admin cannot apply), supplier on customer APIs, ticket sides, own-listing rules, locations
++  app models, tables, links and URLs.
++- Changed old tests that expected the old rule:
++  - `test_batch_1`: a supplier may now open `customer/profile/`
++  - `test_batch_3`: a supplier may now search `customer/requests/` (sees only their own)
++  - `test_batch_1`, `test_batch_5`, `test_batch_9`: sign up through `auth/register/`. The old "supplier can
++    register" tests now check that sign-up always makes a CUSTOMER, and the end-to-end flow applies with
++    `POST supplier/profile/`. The public URL list has `auth/register/` in place of the 2 old URLs.
++  - Imports changed from `events.models` to `locations.models` in the test scripts
++- `python scripts/test_all.py`: **383/383 passed** (batches 1-10).
++
++## Installing from the zip
++
++Copy the files over the project, then **delete these 4 old files** (they moved to `locations/`):
++
++```
++events/locations.py
++events/india_post.py
++events/india_states.py
++events/management/commands/load_pincodes.py
++```
++
++Then run `python manage.py migrate` and `python scripts/test_all.py`.
++If you use Git, `git apply batch10.patch` does the moves and deletes for you.
++
++## Files
++
++New: `locations/` (app, models, services, views, serializers, urls, migrations, load_pincodes command),
++`common/admin_crud.py`, `accounts/migrations/0007_*`, `0008_*`, `event_requests/migrations/0004_*`,
++`listings/migrations/0002_*`, `events/migrations/0004_*`, `scripts/test_batch_10.py`, this file.
++
++Moved: `events/locations.py`, `india_post.py`, `india_states.py`, `load_pincodes.py` (see the table above).
++
++Changed: `common/permissions.py`, `accounts/` (services, views, serializers, urls, models, ui_instructions),
++`support/` (urls, views, services), `reviews/services.py`, `event_requests/` (services, views, models, serializers),
++`listings/` (models, serializers, views), `events/` (models, views, serializers, urls, seed_catalog,
++0003 migration import), `config/` (settings, urls, housekeeping), `adminpanel/` (exports, seed_demo),
++test scripts, README.
+diff --git a/README.md b/README.md
+index 85df0aa..97a86d6 100644
+--- a/README.md
++++ b/README.md
+@@ -80,6 +80,7 @@ Razorpay and S3 are faked in tests, so no keys or internet are needed.
+ | test_batch_5.py | dashboard, reports, CSV, Swagger, security checks, one full end-to-end flow |
+ | test_batch_6.py | no-worker delivery + housekeeping, notification delete, auto-complete, reviews, support tickets, new reports, supplier dashboard |
+ | test_batch_9.py | sign-up with email OTP first (send, verify, register), token rules, forgot password |
++| test_batch_10.py | one sign-up, apply as supplier, supplier on the customer side, no leads on own request, locations app |
+ | test_batch_8.py | load_pincodes (India Post directory), seed_demo (demo logins + data, clear, refuses on live) |
+ | test_batch_7.py | location master: states, cities, pincodes, bulk insert + CSV upload + sample, venue address, profile city + pincode, site-wide state/city filter |
+ 
+@@ -88,9 +89,11 @@ Razorpay and S3 are faked in tests, so no keys or internet are needed.
+ ```
+ config/          settings (all from .env), urls, housekeeping (time-based jobs without a worker),
+                  optional celery app, Swagger schema, health check
+-common/          only: storage/s3.py (file storage), permissions.py (roles), exceptions.py (error format)
++common/          storage/s3.py (file storage), permissions.py (roles), exceptions.py (error format),
++                 admin_crud.py (shared admin list/create/detail/update/delete views for master data)
+ accounts/        users, login (JWT), OTP, profiles, profile photo, supplier KYC, admin user/supplier review
+-events/          catalog: categories, event types, location master (states -> cities -> pincodes), bulk / CSV import
++events/          catalog: categories, event types
++locations/       location master (states -> cities -> pincodes), bulk / CSV import, India Post pincode loader
+ subscriptions/   plans, supplier subscriptions, reminders, expiry
+ listings/        supplier listings, photos/videos, admin approval, public browse
+ event_requests/  customer requests, admin inbox, leads, connections, auto-complete, supplier dashboard
+@@ -115,12 +118,15 @@ The `BATCH_N_NOTES.md` files explain what each delivery added.
+ - Simple lists use `GET`. Lists with filters use `POST .../search/` with
+   `{"page", "page_size", ...filters}` and return `{"count", "page", "page_size", "total_pages", "results"}`.
+ - Each role has its own URLs: `admin/...`, `supplier/...` and `customer/...`. Using another role's URL gives 403.
++  Exception: a supplier is also a customer, so a SUPPLIER account may use every `customer/...` URL.
+ - Errors always look like `{"message": "text to show", "errors": {"field": ["..."]}}`.
+ - Status codes: 400 wrong input, 401 not logged in or token expired (refresh it), 403 wrong role,
+   404 not found or not yours, 409 not allowed in the current status, 429 too many requests.
+ - Sign-up: `POST auth/register/otp/send/ {"email"}` → `POST auth/register/otp/verify/ {"email", "otp"}`
+-  (returns `otp_token`) → `POST auth/register/customer/` or `.../supplier/` with `otp_token`. The account
+-  starts verified. `REGISTER_OTP_REQUIRED=false` in `.env` makes the token optional.
++  (returns `otp_token`) → `POST auth/register/` with `otp_token`. The account starts verified and is a
++  customer. `REGISTER_OTP_REQUIRED=false` in `.env` makes the token optional.
++- Become a supplier: a logged-in customer sends `POST supplier/profile/` (business profile). The account is
++  labeled SUPPLIER (approval PENDING), keeps all customer features, and gets new tokens in the answer.
+ - Forgot password: `POST auth/password/forgot/ {"email"}` (emails a code) → `POST auth/password/reset/ {"email", "otp", "new_password"}`.
+ - Login: `POST auth/login/` returns `access` (15 min) and `refresh` (7 days).
+   `POST auth/token/refresh/` returns a new pair, and the old refresh token stops working.
+@@ -266,8 +272,9 @@ For push, put the Firebase key at `./secrets/firebase.json` (section 7).
+ 
+ ## 11. Location master (states, cities, pincodes)
+ 
+-- `State` (name, code e.g. MH, GST code e.g. 27) -> `City` -> `Pincode` (6 digits + area name), all in `events`.
+-  Rules and bulk import code: `events/locations.py`.
++- `State` (name, code e.g. MH, GST code e.g. 27) -> `City` -> `Pincode` (6 digits + area name), all in the
++  `locations` app (moved from `events` in batch 10; the tables are still named `events_state`, `events_city`,
++  `events_pincode`). Rules and bulk import code: `locations/services.py`.
+ - `python manage.py seed_catalog` adds all 36 states / UTs with GST codes (safe to re-run).
+ - Load cities and pincodes from the admin panel: download the sample CSV
+   (`GET admin/catalog/<states|cities|pincodes>/csv-sample/`), fill it, upload it
+diff --git a/accounts/migrations/0007_batch10_supplier_customer_profiles.py b/accounts/migrations/0007_batch10_supplier_customer_profiles.py
+new file mode 100644
+index 0000000..b57e68d
+--- /dev/null
++++ b/accounts/migrations/0007_batch10_supplier_customer_profiles.py
+@@ -0,0 +1,40 @@
++"""
++Batch 10: one sign-up for everyone. Every supplier is also a customer, so every
++supplier account gets a customer profile (if it has none yet). Name, city,
++address and pincode are copied from the supplier profile as a starting point.
++No table or column changes.
++"""
++
++from django.db import migrations
++
++
++def add_customer_profiles(apps, schema_editor):
++    User = apps.get_model("accounts", "User")
++    CustomerProfile = apps.get_model("accounts", "CustomerProfile")
++    SupplierProfile = apps.get_model("accounts", "SupplierProfile")
++
++    suppliers = User.objects.filter(role="SUPPLIER", customer_profile__isnull=True)
++    for user in suppliers.iterator():
++        supplier = SupplierProfile.objects.filter(user=user).first()
++        CustomerProfile.objects.create(
++            user=user,
++            full_name=(
++                (supplier.owner_name if supplier else "")
++                or f"{user.first_name} {user.last_name}".strip()
++            )[:150],
++            city_id=supplier.city_id if supplier else None,
++            address=supplier.address if supplier else "",
++            pincode=supplier.pincode if supplier else "",
++        )
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("accounts", "0006_batch9_register_otp"),
++    ]
++
++    operations = [
++        # Going back leaves the customer profiles in place (they do no harm).
++        migrations.RunPython(add_customer_profiles, migrations.RunPython.noop),
++    ]
+diff --git a/accounts/migrations/0008_batch10_city_to_locations.py b/accounts/migrations/0008_batch10_city_to_locations.py
+new file mode 100644
+index 0000000..634d59b
+--- /dev/null
++++ b/accounts/migrations/0008_batch10_city_to_locations.py
+@@ -0,0 +1,44 @@
++"""
++Batch 10: City moved from the events app to the locations app.
++The column and the table do not change; only Django's view of the link does.
++"""
++import django.db.models.deletion
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("accounts", "0007_batch10_supplier_customer_profiles"),
++        ("locations", "0001_initial"),
++    ]
++
++    operations = [
++        migrations.SeparateDatabaseAndState(
++            database_operations=[],
++            state_operations=[
++                migrations.AlterField(
++                    model_name="customerprofile",
++                    name="city",
++                    field=models.ForeignKey(
++                        blank=True,
++                        null=True,
++                        on_delete=django.db.models.deletion.SET_NULL,
++                        related_name="customer_profiles",
++                        to="locations.city",
++                    ),
++                ),
++                migrations.AlterField(
++                    model_name="supplierprofile",
++                    name="city",
++                    field=models.ForeignKey(
++                        blank=True,
++                        null=True,
++                        on_delete=django.db.models.deletion.PROTECT,
++                        related_name="supplier_profiles",
++                        to="locations.city",
++                    ),
++                ),
++            ],
++        ),
++    ]
+diff --git a/accounts/models.py b/accounts/models.py
+index 89bb7e6..02857bb 100644
+--- a/accounts/models.py
++++ b/accounts/models.py
+@@ -2,7 +2,7 @@ from django.conf import settings
+ from django.contrib.auth.models import AbstractUser, BaseUserManager
+ from django.db import models
+ 
+-from events.models import pincode_validator
++from locations.models import pincode_validator
+ 
+ 
+ class UserManager(BaseUserManager):
+@@ -61,7 +61,7 @@ class CustomerProfile(models.Model):
+     )
+     full_name = models.CharField(max_length=150, blank=True)
+     city = models.ForeignKey(
+-        "events.City", on_delete=models.SET_NULL, null=True, blank=True, related_name="customer_profiles"
++        "locations.City", on_delete=models.SET_NULL, null=True, blank=True, related_name="customer_profiles"
+     )
+     address = models.TextField(blank=True)
+     pincode = models.CharField(max_length=6, blank=True, validators=[pincode_validator])
+@@ -88,7 +88,7 @@ class SupplierProfile(models.Model):
+     owner_name = models.CharField(max_length=150, blank=True)
+     # Required in the API. Null only for old rows whose text city did not match the master.
+     city = models.ForeignKey(
+-        "events.City", on_delete=models.PROTECT, null=True, blank=True, related_name="supplier_profiles"
++        "locations.City", on_delete=models.PROTECT, null=True, blank=True, related_name="supplier_profiles"
+     )
+     address = models.TextField(blank=True)
+     pincode = models.CharField(max_length=6, blank=True, validators=[pincode_validator])
+diff --git a/accounts/serializers.py b/accounts/serializers.py
+index b7be55b..67aff36 100644
+--- a/accounts/serializers.py
++++ b/accounts/serializers.py
+@@ -10,8 +10,8 @@ from django.core.validators import RegexValidator
+ from rest_framework import serializers
+ 
+ from common.storage.s3 import file_url
+-from events.locations import LocationFilterInputSerializer, check_pincode
+-from events.models import City
++from locations.models import City
++from locations.services import LocationFilterInputSerializer, check_pincode
+ 
+ from .models import SupplierDocument, SupplierProfile, User
+ 
+@@ -49,12 +49,29 @@ class UserSerializer(serializers.Serializer):
+     phone = serializers.CharField(read_only=True)
+     first_name = serializers.CharField(read_only=True)
+     last_name = serializers.CharField(read_only=True)
++    # CUSTOMER, SUPPLIER or ADMIN. A SUPPLIER is also a customer (can switch view).
+     role = serializers.CharField(read_only=True)
++    is_customer = serializers.SerializerMethodField()
++    is_supplier = serializers.SerializerMethodField()
++    # null = never applied, else PENDING / APPROVED / REJECTED / BLOCKED.
++    supplier_status = serializers.SerializerMethodField()
+     is_verified = serializers.BooleanField(read_only=True)
+     photo = serializers.SerializerMethodField()
+     photo_url = serializers.SerializerMethodField()
+     date_joined = serializers.DateTimeField(read_only=True)
+ 
++    def get_is_customer(self, user):
++        return user.role in (User.Role.CUSTOMER, User.Role.SUPPLIER)
++
++    def get_is_supplier(self, user):
++        return user.role == User.Role.SUPPLIER
++
++    def get_supplier_status(self, user):
++        try:
++            return user.supplier_profile.approval_status  # select_related("supplier_profile") in lists
++        except SupplierProfile.DoesNotExist:
++            return None
++
+     def get_photo(self, user):
+         # Stored path, e.g. "profile/user12.jpg", or null.
+         return user.photo.name or None
+diff --git a/accounts/services.py b/accounts/services.py
+index d459dc9..b36c259 100644
+--- a/accounts/services.py
++++ b/accounts/services.py
+@@ -17,7 +17,7 @@ from rest_framework_simplejwt.token_blacklist.models import (
+ )
+ from rest_framework_simplejwt.tokens import RefreshToken
+ 
+-from .models import CustomerProfile, OTPChallenge, SupplierDocument, User
++from .models import CustomerProfile, OTPChallenge, SupplierDocument, SupplierProfile, User
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -25,9 +25,10 @@ from .models import CustomerProfile, OTPChallenge, SupplierDocument, User
+ # ---------------------------------------------------------------------------
+ 
+ @transaction.atomic
+-def register_user(*, email, password, role, phone="", full_name="", otp_token=""):
++def register_user(*, email, password, phone="", full_name="", otp_token=""):
+     """
+-    Create the user. Customers also get an empty profile straight away.
++    Create the user. Everyone signs up as a customer and gets a customer profile
++    straight away; a customer becomes a supplier later with apply_as_supplier().
+     With an otp_token (from auth/register/otp/verify/) the email is already proven:
+     the account starts verified and the OTP row is linked to the new user.
+     """
+@@ -38,17 +39,35 @@ def register_user(*, email, password, role, phone="", full_name="", otp_token=""
+         email=email,
+         password=password,
+         phone=phone,
+-        role=role,
++        role=User.Role.CUSTOMER,
+         is_verified=challenge is not None,
+     )
+     if challenge is not None:
+         challenge.user = user
+         challenge.save(update_fields=["user", "updated_at"])
+-    if role == User.Role.CUSTOMER:
+-        CustomerProfile.objects.create(user=user, full_name=full_name)
++    # Every account is a customer account, suppliers included.
++    CustomerProfile.objects.create(user=user, full_name=full_name)
+     return user
+ 
+ 
++@transaction.atomic
++def apply_as_supplier(user, data):
++    """
++    Customer -> supplier. Creates the supplier profile (PENDING, admin reviews it)
++    and labels the account SUPPLIER. The account keeps its customer profile and
++    every customer API. Returns the new profile, or None if the user already has one.
++    """
++    user = User.objects.select_for_update().get(pk=user.pk)
++    if SupplierProfile.objects.filter(user=user).exists():
++        return None
++    profile = SupplierProfile.objects.create(user=user, **data)
++    if user.role != User.Role.SUPPLIER:
++        user.role = User.Role.SUPPLIER
++        user.save(update_fields=["role"])
++    CustomerProfile.objects.get_or_create(user=user)
++    return profile
++
++
+ def create_tokens_for_user(user):
+     """Login tokens. The role is inside the token so apps can read it."""
+     refresh = RefreshToken.for_user(user)
+diff --git a/accounts/ui_instructions/customer.txt b/accounts/ui_instructions/customer.txt
+index 004938b..c246c70 100644
+--- a/accounts/ui_instructions/customer.txt
++++ b/accounts/ui_instructions/customer.txt
+@@ -23,6 +23,16 @@ SCREEN FLOW
+ Splash -> (has refresh token?) -> Refresh -> Home
+                               \-> Login / Register
+ 
++ONE APP, ONE ACCOUNT (batch 10)
++   Everyone signs up the same way (auth/register/) and starts as a customer.
++   "Become a supplier" in the menu = POST /supplier/profile/ (see supplier.txt section 3).
++   After that the account is labeled SUPPLIER and can use BOTH sides:
++     - user.is_customer == true  -> customer screens (customer/... APIs)
++     - user.is_supplier == true  -> supplier screens (supplier/... APIs)
++   Show a "Switch to customer view / supplier view" toggle when is_supplier is true.
++   The toggle is only a UI choice: the same login token works on both sides.
++   user.supplier_status: null (never applied) / PENDING / APPROVED / REJECTED / BLOCKED.
++
+ 
+ 1. REGISTER (3 steps: send code -> verify code -> create account)
+    Screen A "Enter email" (+ your other sign-up fields if you collect them up front)
+@@ -35,10 +45,11 @@ Splash -> (has refresh token?) -> Refresh -> Home
+            200: {"message", "email", "otp_token": "...", "otp_token_expires_at"}
+            400 errors.otp: "Invalid or expired code." / "Too many wrong attempts. Please ask for a new code."
+            Keep otp_token in memory (not on disk). It works once, for this email, for 30 minutes.
+-   Step 3: POST /auth/register/customer/
++   Step 3: POST /auth/register/
+            Body: {"email": "ravi@gmail.com", "password": "...", "otp_token": "<from step 2>",
+                   "phone": "+919876543210", "full_name": "Ravi Patil"}      phone and full_name are optional.
+-           201:  {"id", "email", "phone", "first_name", "last_name", "role": "CUSTOMER", "is_verified": true,
++           201:  {"id", "email", "phone", "first_name", "last_name", "role": "CUSTOMER",
++                  "is_customer": true, "is_supplier": false, "supplier_status": null, "is_verified": true,
+                   "photo": null, "photo_url": null, "date_joined"}
+            400 errors.otp_token: "Email verification expired or not done..." -> back to step 1.
+            Use the SAME email as steps 1-2. A wrong password etc. does not use up the token: fix and resend.
+@@ -50,7 +61,7 @@ Splash -> (has refresh token?) -> Refresh -> Home
+    200:  {"access": "...", "refresh": "...", "user": {...}}
+    401:  wrong email/password or blocked account.
+    Save BOTH tokens securely (Keychain / EncryptedSharedPreferences).
+-   If user.role is not "CUSTOMER", show "Please use the supplier app".
++   user.role is "CUSTOMER" or "SUPPLIER" (a supplier is also a customer). Only "ADMIN" cannot use the app.
+ 
+ 3. KEEP LOGGED IN (access token lasts ~15 minutes)
+    POST /auth/token/refresh/
+diff --git a/accounts/ui_instructions/supplier.txt b/accounts/ui_instructions/supplier.txt
+index c186ef9..6e6b8de 100644
+--- a/accounts/ui_instructions/supplier.txt
++++ b/accounts/ui_instructions/supplier.txt
+@@ -12,8 +12,15 @@ The link works ~5 minutes; never save it, call the API again for a fresh one.
+ 
+ SCREEN FLOW
+ -----------
+-Register -> Login -> Create business profile -> Upload KYC -> "Waiting for approval"
+--> (admin approves) -> Supplier home (subscriptions and listings come in batch 2)
++Register (as everyone) -> Login -> "Become a supplier" (business profile) -> Upload KYC
++-> "Waiting for approval" -> (admin approves) -> Supplier home
++
++Batch 10: there is no separate supplier sign-up any more. Everyone registers with
++POST /auth/register/ (customer.txt section 1) and is a customer. Applying with
++POST /supplier/profile/ (section 3) labels the account SUPPLIER. A supplier keeps every
++customer API: offer a "Switch to customer view" toggle to browse and order as a customer.
++A supplier can order for their own events, but can never pick or get a lead for their
++own listing on that request.
+ 
+ 
+ 1. REGISTER (3 steps: send code -> verify code -> create account)
+@@ -27,10 +34,11 @@ Register -> Login -> Create business profile -> Upload KYC -> "Waiting for appro
+            200: {"message", "email", "otp_token": "...", "otp_token_expires_at"}
+            400 errors.otp: "Invalid or expired code." / "Too many wrong attempts. Please ask for a new code."
+            Keep otp_token in memory (not on disk). It works once, for this email, for 30 minutes.
+-   Step 3: POST /auth/register/supplier/
++   Step 3: POST /auth/register/   (same as the customer app: the account starts as a customer)
+            Body: {"email": "ravi@gmail.com", "password": "...", "otp_token": "<from step 2>",
+                   "phone": "+919876543210", "full_name": "Ravi Patil"}      phone and full_name are optional.
+-           201:  {"id", "email", "phone", "first_name", "last_name", "role": "SUPPLIER", "is_verified": true,
++           201:  {"id", "email", "phone", "first_name", "last_name", "role": "CUSTOMER",
++                  "is_customer": true, "is_supplier": false, "supplier_status": null, "is_verified": true,
+                   "photo": null, "photo_url": null, "date_joined"}
+            400 errors.otp_token: "Email verification expired or not done..." -> back to step 1.
+            Use the SAME email as steps 1-2. A wrong password etc. does not use up the token: fix and resend.
+@@ -38,11 +46,12 @@ Register -> Login -> Create business profile -> Upload KYC -> "Waiting for appro
+ 
+ 2. LOGIN / REFRESH / LOGOUT / VERIFY EMAIL / CHANGE & FORGOT PASSWORD
+    Same as the customer app (see customer.txt sections 2, 3, 4, 7, 8, 9).
+-   If user.role is not "SUPPLIER", show "Please use the customer app".
++   user.is_supplier == false -> show the "Become a supplier" screen (section 3, POST).
+ 
+-3. BUSINESS PROFILE (required before anything else)
++3. BUSINESS PROFILE = APPLY AS A SUPPLIER (required before anything else)
+    GET  /supplier/profile/
+-        404 -> show "Create business profile" form.
++        403 -> the account is not a supplier yet: show the "Become a supplier" form.
++        404 -> (old supplier accounts made before batch 10 without a profile) show the same form.
+         200 -> {"id", "email", "phone", "photo", "photo_url", "business_name", "owner_name",
+                 "city", "city_id", "state", "state_id", "state_code", "pincode", "address",
+                 "about", "approval_status", "status_reason", "created_at", "updated_at"}
+@@ -52,7 +61,11 @@ Register -> Login -> Create business profile -> Upload KYC -> "Waiting for appro
+         pincode: 6 digits; POST /catalog/pincodes/lookup/ can fill state + city from it.
+         A pincode the master knows must belong to the chosen city (400 errors.pincode).
+         The pincode and state appear on GST invoices.
+-        201 -> profile with approval_status "PENDING".  409 -> already created.
++        Any logged-in customer may call it. Admins get a "New supplier application" notification.
++        201 -> profile with approval_status "PENDING", plus
++               "user":   the account, now "role": "SUPPLIER", "is_supplier": true, "supplier_status": "PENDING"
++               "tokens": {"access", "refresh"} -> REPLACE the saved tokens (they carry the new role)
++        409 -> already applied.
+    PATCH /supplier/profile/   Body: any of the fields above.
+         If the profile was REJECTED, editing it sends it back to PENDING for review.
+ 
+diff --git a/accounts/urls.py b/accounts/urls.py
+index 4615320..6702a3a 100644
+--- a/accounts/urls.py
++++ b/accounts/urls.py
+@@ -12,8 +12,7 @@ urlpatterns = [
+     # ---- Public: registration (send OTP -> verify OTP -> register) ---------
+     path("auth/register/otp/send/", views.RegisterOTPSendAPIView.as_view(), name="auth-register-otp-send"),  # S C
+     path("auth/register/otp/verify/", views.RegisterOTPVerifyAPIView.as_view(), name="auth-register-otp-verify"),  # S C
+-    path("auth/register/customer/", views.CustomerRegisterAPIView.as_view(), name="auth-register-customer"),  # C
+-    path("auth/register/supplier/", views.SupplierRegisterAPIView.as_view(), name="auth-register-supplier"),  # S
++    path("auth/register/", views.RegisterAPIView.as_view(), name="auth-register"),  # S C  (one sign-up for everyone)
+ 
+     # ---- #A #S #C: login and tokens ---------------------------------------
+     path("auth/login/", views.LoginAPIView.as_view(), name="auth-login"),
+@@ -35,7 +34,7 @@ urlpatterns = [
+     # ---- #C customer -------------------------------------------------------
+     path("customer/profile/", views.CustomerProfileAPIView.as_view(), name="customer-profile"),
+ 
+-    # ---- #S supplier -------------------------------------------------------
++    # ---- #S supplier (POST = a customer applies to become a supplier) -------
+     path("supplier/profile/", views.SupplierProfileAPIView.as_view(), name="supplier-profile"),
+     path("supplier/kyc-documents/", views.SupplierDocumentListAPIView.as_view(), name="supplier-kyc-documents"),
+     path("supplier/kyc-documents/upload/", views.SupplierDocumentUploadAPIView.as_view(), name="supplier-kyc-document-upload"),
+diff --git a/accounts/views.py b/accounts/views.py
+index bdd5afe..17e864f 100644
+--- a/accounts/views.py
++++ b/accounts/views.py
+@@ -20,9 +20,9 @@ from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+ from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+ 
+ from adminpanel.services import log_action
+-from notifications.services import notify
++from notifications.services import notify, notify_admins
+ from common.permissions import IsAdmin, IsCustomer, IsSupplier
+-from events.locations import filter_by_location
++from locations.services import filter_by_location
+ 
+ from . import services
+ from .models import CustomerProfile, OTPChallenge, SupplierDocument, SupplierProfile, User
+@@ -108,31 +108,27 @@ class RegisterOTPVerifyAPIView(APIView):
+         })
+ 
+ 
+-class CustomerRegisterAPIView(APIView):
++class RegisterAPIView(APIView):
+     """
+-    #C  POST /api/v1/auth/register/customer/  {"email", "password", "otp_token", "phone", "full_name"}
+-    Sign-up step 3 -> a verified customer account.
++    #C #S  POST /api/v1/auth/register/  {"email", "password", "otp_token", "phone", "full_name"}
++    Sign-up step 3 -> a verified account. There is one sign-up for everyone: the
++    account starts as a customer. To sell, the user then applies as a supplier
++    with POST supplier/profile/ (the account is labeled SUPPLIER and keeps all
++    customer features).
+     """
+ 
+     authentication_classes = []
+     permission_classes = [AllowAny]
+     throttle_scope = "auth_register"
+-    role = User.Role.CUSTOMER
+ 
+     def post(self, request):
+         serializer = RegisterInputSerializer(data=request.data)
+         serializer.is_valid(raise_exception=True)
+ 
+-        user = services.register_user(role=self.role, **serializer.validated_data)
++        user = services.register_user(**serializer.validated_data)
+         return Response(UserSerializer(user, context={"request": request}).data, status=status.HTTP_201_CREATED)
+ 
+ 
+-class SupplierRegisterAPIView(CustomerRegisterAPIView):
+-    """#S  POST /api/v1/auth/register/supplier/  {"email", "password", "otp_token", "phone"}  (sign-up step 3)"""
+-
+-    role = User.Role.SUPPLIER
+-
+-
+ # ===========================================================================
+ # Login, refresh, logout  (#A #S #C - everyone)
+ # ===========================================================================
+@@ -403,7 +399,10 @@ class CustomerProfileAPIView(APIView):
+ class SupplierProfileAPIView(APIView):
+     """
+     #S  GET   /api/v1/supplier/profile/  -> my business profile
+-    #S  POST  /api/v1/supplier/profile/  -> create it once (status PENDING): business_name, city_id, pincode required
++    #C #S POST /api/v1/supplier/profile/  -> APPLY as a supplier, once (status PENDING):
++              business_name, city_id, pincode required. A customer may call it: the
++              account becomes SUPPLIER and keeps every customer API. The answer also
++              has "user" and "tokens" (new access + refresh with the new role).
+     #S  PATCH /api/v1/supplier/profile/  -> update it
+     approval_status is changed only by admin. When a REJECTED supplier edits
+     the profile, it goes back to PENDING so admin reviews it again.
+@@ -411,6 +410,12 @@ class SupplierProfileAPIView(APIView):
+ 
+     permission_classes = [IsSupplier]
+ 
++    def get_permissions(self):
++        # Applying (POST) is open to customers; reading and editing need the SUPPLIER label.
++        if self.request.method == "POST":
++            return [IsCustomer()]
++        return super().get_permissions()
++
+     def get_profile(self, request):
+         return (
+             SupplierProfile.objects.select_related("user", "city__state")
+@@ -431,23 +436,31 @@ class SupplierProfileAPIView(APIView):
+         return Response(SupplierProfileSerializer(profile, context={"request": request}).data)
+ 
+     def post(self, request):
+-        if self.get_profile(request) is not None:
+-            return Response(
+-                {"message": "Your supplier profile already exists.", "errors": {}},
+-                status=status.HTTP_409_CONFLICT,
+-            )
+-
+         serializer = SupplierProfileInputSerializer(data=request.data)
+         serializer.is_valid(raise_exception=True)
+ 
+         try:
+-            profile = SupplierProfile.objects.create(user=request.user, **serializer.validated_data)
++            profile = services.apply_as_supplier(request.user, serializer.validated_data)
+         except IntegrityError:  # Two create requests at the same moment.
++            profile = None
++        if profile is None:
+             return Response(
+                 {"message": "Your supplier profile already exists.", "errors": {}},
+                 status=status.HTTP_409_CONFLICT,
+             )
+-        return Response(SupplierProfileSerializer(profile, context={"request": request}).data, status=status.HTTP_201_CREATED)
++
++        user = User.objects.select_related("supplier_profile").get(pk=request.user.pk)
++        notify_admins(
++            kind="supplier.applied",
++            title=f"New supplier application: {profile.business_name}"[:150],
++            body=f"{user.email} applied to become a supplier. Review the profile and KYC documents.",
++            data={"supplier_id": profile.pk},
++        )
++        data = SupplierProfileSerializer(profile, context={"request": request}).data
++        # The account is now labeled SUPPLIER. New tokens carry the new role.
++        data["user"] = UserSerializer(user, context={"request": request}).data
++        data["tokens"] = services.create_tokens_for_user(user)
++        return Response(data, status=status.HTTP_201_CREATED)
+ 
+     def patch(self, request):
+         profile = self.get_profile(request)
+@@ -673,7 +686,7 @@ class AdminUserSearchAPIView(APIView):
+         serializer.is_valid(raise_exception=True)
+         filters = serializer.validated_data
+ 
+-        users = User.objects.order_by("-date_joined")
++        users = User.objects.select_related("supplier_profile").order_by("-date_joined")
+         if filters.get("role"):
+             users = users.filter(role=filters["role"])
+         if filters.get("is_active") is not None:
+diff --git a/adminpanel/exports.py b/adminpanel/exports.py
+index ed0e643..1a9bcbd 100644
+--- a/adminpanel/exports.py
++++ b/adminpanel/exports.py
+@@ -70,7 +70,7 @@ def users_rows(filters):
+ 
+     def rows():
+         for user in users.iterator(chunk_size=500):
+-            profile = getattr(user, "customer_profile", None) if user.role == User.Role.CUSTOMER else None
++            profile = getattr(user, "customer_profile", None) if user.role != User.Role.ADMIN else None
+             name = (profile.full_name if profile else "") or user.get_full_name()
+             yield [user.id, user.email, user.phone, user.role, name, user.is_active, user.is_verified,
+                    user.date_joined, user.last_login]
+diff --git a/adminpanel/management/commands/seed_demo.py b/adminpanel/management/commands/seed_demo.py
+index 850051d..37f96d9 100644
+--- a/adminpanel/management/commands/seed_demo.py
++++ b/adminpanel/management/commands/seed_demo.py
+@@ -26,7 +26,8 @@ from django.utils import timezone
+ 
+ from accounts.models import CustomerProfile, SupplierProfile, User
+ from event_requests.models import Connection, EventRequest, Lead, RequestNote, RequestStatusHistory
+-from events.models import Category, City, EventType
++from events.models import Category, EventType
++from locations.models import City
+ from listings.models import Listing
+ from notifications.models import Notification
+ from payments.models import PaymentOrder
+diff --git a/common/admin_crud.py b/common/admin_crud.py
+new file mode 100644
+index 0000000..edbf90f
+--- /dev/null
++++ b/common/admin_crud.py
+@@ -0,0 +1,130 @@
++"""
++Shared admin CRUD views for master data (catalog and locations).
++
++Same 5 APIs for every item:
++  GET  .../            list (active and inactive)
++  POST .../create/     {"name": ..., ...}
++  POST .../detail/     {"id": 4}
++  POST .../update/     {"id": 4, ...only the fields to change}
++  POST .../delete/     {"id": 4}
++
++The base classes hold the shared code. Each item only says which model and
++serializers to use.
++"""
++import math
++
++from django.db.models import ProtectedError
++from django.shortcuts import get_object_or_404
++from rest_framework import serializers, status
++from rest_framework.response import Response
++from rest_framework.views import APIView
++
++from adminpanel.services import log_action
++from common.permissions import IsAdmin
++
++
++class IdInputSerializer(serializers.Serializer):
++    """{"id": 4} - used by detail and delete APIs."""
++
++    id = serializers.IntegerField(min_value=1)
++
++
++def page_response(queryset, serializer_class, filters):
++    page, page_size = filters["page"], filters["page_size"]
++    total = queryset.count()
++    start = (page - 1) * page_size
++    return Response({
++        "count": total,
++        "page": page,
++        "page_size": page_size,
++        "total_pages": math.ceil(total / page_size),
++        "results": serializer_class(queryset[start:start + page_size], many=True).data,
++    })
++
++
++class CatalogAdminBase(APIView):
++    permission_classes = [IsAdmin]
++
++    model = None                 # e.g. Category
++    output_serializer = None     # e.g. AdminCategorySerializer
++    input_serializer = None      # e.g. CategoryInputSerializer
++    log_name = ""                # e.g. "category" -> "category.create"
++
++    def get_item(self, request):
++        serializer = IdInputSerializer(data=request.data)
++        serializer.is_valid(raise_exception=True)
++        return get_object_or_404(self.model, pk=serializer.validated_data["id"])
++
++    def is_duplicate(self, values, exclude_id=None):
++        """True when another item already has the same name (any letter case)."""
++        duplicates = self.model.objects.filter(name__iexact=values["name"])
++        if exclude_id:
++            duplicates = duplicates.exclude(pk=exclude_id)
++        return duplicates.exists()
++
++    def check_duplicate(self, values, exclude_id=None):
++        if self.is_duplicate(values, exclude_id):
++            raise serializers.ValidationError({"name": ["An item with this name already exists."]})
++
++    def current_values(self, item):
++        """Values used for the duplicate check when only some fields change."""
++        return {"name": item.name}
++
++
++class CatalogAdminListAPIView(CatalogAdminBase):
++    def get(self, request):
++        return Response(self.output_serializer(self.model.objects.all(), many=True).data)
++
++
++class CatalogAdminCreateAPIView(CatalogAdminBase):
++    def post(self, request):
++        serializer = self.input_serializer(data=request.data)
++        serializer.is_valid(raise_exception=True)
++        self.check_duplicate(serializer.validated_data)
++
++        item = self.model.objects.create(**serializer.validated_data)
++        data = self.output_serializer(item).data
++        log_action(request, action=f"{self.log_name}.create", target=item, after=dict(data))
++        return Response(data, status=status.HTTP_201_CREATED)
++
++
++class CatalogAdminDetailAPIView(CatalogAdminBase):
++    def post(self, request):
++        return Response(self.output_serializer(self.get_item(request)).data)
++
++
++class CatalogAdminUpdateAPIView(CatalogAdminBase):
++    def post(self, request):
++        item = self.get_item(request)
++        serializer = self.input_serializer(data=request.data, partial=True)
++        serializer.is_valid(raise_exception=True)
++        changes = serializer.validated_data
++
++        self.check_duplicate({**self.current_values(item), **changes}, exclude_id=item.pk)
++
++        before = dict(self.output_serializer(item).data)
++        for field, value in changes.items():
++            setattr(item, field, value)
++        if changes:
++            item.save(update_fields=[*changes, "updated_at"])
++
++        after = dict(self.output_serializer(item).data)
++        log_action(request, action=f"{self.log_name}.update", target=item, before=before, after=after)
++        return Response(after)
++
++
++class CatalogAdminDeleteAPIView(CatalogAdminBase):
++    def post(self, request):
++        item = self.get_item(request)
++        item_id = item.pk
++        before = dict(self.output_serializer(item).data)
++        try:
++            item.delete()
++        except ProtectedError:
++            return Response(
++                {"message": "This item is in use. Set is_active to false instead.", "errors": {}},
++                status=status.HTTP_409_CONFLICT,
++            )
++        item.pk = item_id  # keep the id for the audit log
++        log_action(request, action=f"{self.log_name}.delete", target=item, before=before)
++        return Response({"message": "Deleted."})
+diff --git a/common/permissions.py b/common/permissions.py
+index 6f07411..5a76cc9 100644
+--- a/common/permissions.py
++++ b/common/permissions.py
+@@ -3,7 +3,8 @@ Role permissions used by every app.
+ 
+     #A  IsAdmin     -> admin panel APIs
+     #S  IsSupplier  -> supplier app APIs
+-    #C  IsCustomer  -> customer app APIs
++    #C  IsCustomer  -> customer app APIs (customers AND suppliers: every supplier
++                       is also a customer and can switch to the customer view)
+ 
+ Use them on an APIView like this:
+ 
+@@ -39,5 +40,6 @@ class IsSupplier(HasRole):
+ 
+ 
+ class IsCustomer(HasRole):
+-    allowed_roles = ("CUSTOMER",)
++    # A supplier is a customer who also applied to sell, so they keep every customer API.
++    allowed_roles = ("CUSTOMER", "SUPPLIER")
+     message = "Only customers can use this API."
+diff --git a/config/housekeeping.py b/config/housekeeping.py
+index a7a0b95..f72018a 100644
+--- a/config/housekeeping.py
++++ b/config/housekeeping.py
+@@ -78,7 +78,7 @@ def run_for_user(user):
+             if profile:
+                 expire_finished_subscriptions(supplier=profile)
+                 send_renewal_reminders(supplier=profile)
+-        elif user.role == "CUSTOMER":
++        if user.role in ("CUSTOMER", "SUPPLIER"):  # a supplier is also a customer
+             from event_requests.services import close_past_requests
+ 
+             close_past_requests(customer=user)
+diff --git a/config/settings.py b/config/settings.py
+index a8fa8e0..82093c2 100644
+--- a/config/settings.py
++++ b/config/settings.py
+@@ -64,6 +64,7 @@ INSTALLED_APPS = [
+     # Project apps
+     "accounts",
+     "events",
++    "locations",
+     "adminpanel",
+     "subscriptions",
+     "listings",
+diff --git a/config/urls.py b/config/urls.py
+index b1429e2..afd0698 100644
+--- a/config/urls.py
++++ b/config/urls.py
+@@ -13,6 +13,7 @@ urlpatterns = [
+     path("api/v1/health/", HealthCheckAPIView.as_view(), name="health"),
+     path("api/v1/", include("accounts.urls")),
+     path("api/v1/", include("events.urls")),
++    path("api/v1/", include("locations.urls")),
+     path("api/v1/", include("adminpanel.urls")),
+     path("api/v1/", include("subscriptions.urls")),
+     path("api/v1/", include("listings.urls")),
+diff --git a/event_requests/migrations/0004_batch10_city_to_locations.py b/event_requests/migrations/0004_batch10_city_to_locations.py
+new file mode 100644
+index 0000000..8c30685
+--- /dev/null
++++ b/event_requests/migrations/0004_batch10_city_to_locations.py
+@@ -0,0 +1,31 @@
++"""
++Batch 10: City moved from the events app to the locations app.
++The column and the table do not change; only Django's view of the link does.
++"""
++import django.db.models.deletion
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("event_requests", "0003_batch7_venue_address"),
++        ("locations", "0001_initial"),
++    ]
++
++    operations = [
++        migrations.SeparateDatabaseAndState(
++            database_operations=[],
++            state_operations=[
++                migrations.AlterField(
++                    model_name="eventrequest",
++                    name="city",
++                    field=models.ForeignKey(
++                        on_delete=django.db.models.deletion.PROTECT,
++                        related_name="requests",
++                        to="locations.city",
++                    ),
++                ),
++            ],
++        ),
++    ]
+diff --git a/event_requests/models.py b/event_requests/models.py
+index 48d3376..9b8f5ac 100644
+--- a/event_requests/models.py
++++ b/event_requests/models.py
+@@ -15,7 +15,7 @@ Request status:
+ from django.conf import settings
+ from django.db import models
+ 
+-from events.models import pincode_validator
++from locations.models import pincode_validator
+ 
+ 
+ class EventRequest(models.Model):
+@@ -35,7 +35,7 @@ class EventRequest(models.Model):
+     )
+     event_type = models.ForeignKey("events.EventType", on_delete=models.PROTECT, related_name="requests")
+     event_date = models.DateField()
+-    city = models.ForeignKey("events.City", on_delete=models.PROTECT, related_name="requests")
++    city = models.ForeignKey("locations.City", on_delete=models.PROTECT, related_name="requests")
+     venue = models.CharField(max_length=255, blank=True)  # place name, e.g. "Royal Banquet Hall"
+     venue_address = models.CharField(max_length=500, blank=True)  # street / area
+     landmark = models.CharField(max_length=150, blank=True)
+diff --git a/event_requests/serializers.py b/event_requests/serializers.py
+index a15e6cd..e0f54bd 100644
+--- a/event_requests/serializers.py
++++ b/event_requests/serializers.py
+@@ -3,8 +3,9 @@ from django.utils import timezone
+ from rest_framework import serializers
+ 
+ from common.storage.s3 import file_url
+-from events.locations import LocationFilterInputSerializer, check_pincode
+-from events.models import Category, City, EventType
++from events.models import Category, EventType
++from locations.models import City
++from locations.services import LocationFilterInputSerializer, check_pincode
+ 
+ from .models import EventRequest, Lead
+ 
+diff --git a/event_requests/services.py b/event_requests/services.py
+index 2a09ec7..c4fc220 100644
+--- a/event_requests/services.py
++++ b/event_requests/services.py
+@@ -139,13 +139,18 @@ def estimated_total(event_request):
+     return total
+ 
+ 
+-def check_preferred_listing(listing_id, category_id):
+-    """The listing must be visible to customers and in the same category."""
++def check_preferred_listing(listing_id, category_id, customer=None):
++    """
++    The listing must be visible to customers and in the same category.
++    A supplier ordering as a customer cannot pick their own listing.
++    """
+     if listing_id is None:
+         return None
+-    listing = visible_listings().filter(pk=listing_id).first()
++    listing = visible_listings().filter(pk=listing_id).select_related("supplier").first()
+     if listing is None:
+         raise error("This listing is not available.", "preferred_listing_id")
++    if customer is not None and listing.supplier.user_id == customer.pk:
++        raise error("You cannot choose your own listing.", "preferred_listing_id")
+     if listing.category_id != category_id:
+         raise error("This listing is in another category.", "preferred_listing_id")
+     return listing
+@@ -160,11 +165,14 @@ def suggest_listings(item):
+     Listings that fit an item: same category, serving the request's city,
+     visible to customers (so supplier approved + running plan).
+     Cheapest first. Suppliers that already got this item are marked.
++    The customer's own listings are left out: a supplier who orders as a
++    customer never gets a lead for their own request.
+     """
+     event_request = item.request
+     return (
+         visible_listings()
+         .filter(category_id=item.category_id, cities__id=event_request.city_id)
++        .exclude(supplier__user_id=event_request.customer_id)
+         .select_related("supplier", "category")
+         .prefetch_related("media")
+         .distinct()
+diff --git a/event_requests/views.py b/event_requests/views.py
+index 8889ca0..ac0a47e 100644
+--- a/event_requests/views.py
++++ b/event_requests/views.py
+@@ -15,7 +15,7 @@ from rest_framework.views import APIView
+ from accounts.models import User
+ from adminpanel.services import log_action
+ from common.permissions import IsAdmin, IsCustomer, IsSupplier
+-from events.locations import check_pincode, filter_by_location
++from locations.services import check_pincode, filter_by_location
+ 
+ from . import services
+ from .models import Connection, EventRequest, EventRequestItem, Lead, RequestNote
+@@ -215,7 +215,9 @@ class MyItemAddAPIView(APIView):
+                 {"message": "A request can have at most 30 services.", "errors": {}},
+                 status=status.HTTP_400_BAD_REQUEST,
+             )
+-        listing = services.check_preferred_listing(data.get("preferred_listing_id"), data["category_id"])
++        listing = services.check_preferred_listing(
++            data.get("preferred_listing_id"), data["category_id"], customer=request.user
++        )
+ 
+         EventRequestItem.objects.create(
+             request=event_request,
+@@ -241,7 +243,9 @@ class MyItemUpdateAPIView(APIView):
+         services.require_draft(item.request)
+ 
+         if "preferred_listing_id" in data:
+-            item.preferred_listing = services.check_preferred_listing(data["preferred_listing_id"], item.category_id)
++            item.preferred_listing = services.check_preferred_listing(
++                data["preferred_listing_id"], item.category_id, customer=request.user
++            )
+         if "quantity" in data:
+             item.quantity = data["quantity"]
+         if "notes" in data:
+diff --git a/events/management/commands/seed_catalog.py b/events/management/commands/seed_catalog.py
+index a49c7b6..a277622 100644
+--- a/events/management/commands/seed_catalog.py
++++ b/events/management/commands/seed_catalog.py
+@@ -8,8 +8,9 @@ lists with the admin bulk / CSV upload APIs.
+ """
+ from django.core.management.base import BaseCommand
+ 
+-from events.india_states import INDIA_STATES
+-from events.models import Category, City, EventType, State
++from events.models import Category, EventType
++from locations.india_states import INDIA_STATES
++from locations.models import City, State
+ 
+ CATEGORIES = [
+     "Photography", "Videography", "Band", "DJ", "Decoration", "Catering",
+diff --git a/events/migrations/0003_batch7_location_master.py b/events/migrations/0003_batch7_location_master.py
+index fd6fdd9..c7d8883 100644
+--- a/events/migrations/0003_batch7_location_master.py
++++ b/events/migrations/0003_batch7_location_master.py
+@@ -23,7 +23,7 @@ def make_code(name, used):
+ 
+ 
+ def states_from_text(apps, schema_editor):
+-    from events.india_states import INDIA_STATES
++    from locations.india_states import INDIA_STATES
+ 
+     State = apps.get_model("events", "State")
+     City = apps.get_model("events", "City")
+diff --git a/events/migrations/0004_batch10_move_locations_out.py b/events/migrations/0004_batch10_move_locations_out.py
+new file mode 100644
+index 0000000..d686452
+--- /dev/null
++++ b/events/migrations/0004_batch10_move_locations_out.py
+@@ -0,0 +1,33 @@
++"""
++Batch 10: State, City and Pincode moved to the locations app
++(see locations/migrations/0001_initial.py). Here Django forgets them in the
++events app. The tables are NOT dropped: the locations app now owns them.
++"""
++from django.db import migrations
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("events", "0003_batch7_location_master"),
++        ("locations", "0001_initial"),
++        # Every link to events.City must point to locations.City first.
++        ("accounts", "0008_batch10_city_to_locations"),
++        ("event_requests", "0004_batch10_city_to_locations"),
++        ("listings", "0002_batch10_city_to_locations"),
++    ]
++
++    operations = [
++        migrations.SeparateDatabaseAndState(
++            database_operations=[],
++            state_operations=[
++                migrations.RemoveConstraint(model_name="city", name="unique_city_name_per_state"),
++                migrations.RemoveConstraint(model_name="pincode", name="unique_pincode_area_per_city"),
++                migrations.RemoveField(model_name="city", name="state"),
++                migrations.RemoveField(model_name="pincode", name="city"),
++                migrations.DeleteModel(name="State"),
++                migrations.DeleteModel(name="City"),
++                migrations.DeleteModel(name="Pincode"),
++            ],
++        ),
++    ]
+diff --git a/events/models.py b/events/models.py
+index f0bad81..6ade839 100644
+--- a/events/models.py
++++ b/events/models.py
+@@ -1,15 +1,10 @@
+ """
+ Catalog master data, managed by admin and read by everyone:
+-Category (Photography, Band...), EventType (Marriage, Birthday...) and the
+-location master: State -> City -> Pincode.
++Category (Photography, Band...) and EventType (Marriage, Birthday...).
++The location master (State -> City -> Pincode) lives in the locations app.
+ """
+-from django.core.validators import RegexValidator
+ from django.db import models
+ 
+-# An Indian PIN code: 6 digits, the first is not 0.
+-PINCODE_REGEX = r"^[1-9][0-9]{5}$"
+-pincode_validator = RegexValidator(PINCODE_REGEX, "Enter a valid 6-digit pincode.")
+-
+ 
+ class Category(models.Model):
+     name = models.CharField(max_length=100, unique=True)
+@@ -41,61 +36,3 @@ class EventType(models.Model):
+ 
+     def __str__(self):
+         return self.name
+-
+-
+-class State(models.Model):
+-    """A state or union territory. code = GST short code (MH), gst_code = 2-digit GST code (27)."""
+-
+-    name = models.CharField(max_length=100, unique=True)
+-    code = models.CharField(max_length=5, unique=True)
+-    gst_code = models.CharField(max_length=2, blank=True)
+-    is_active = models.BooleanField(default=True)
+-    created_at = models.DateTimeField(auto_now_add=True)
+-    updated_at = models.DateTimeField(auto_now=True)
+-
+-    class Meta:
+-        ordering = ["name"]
+-
+-    def __str__(self):
+-        return self.name
+-
+-
+-class City(models.Model):
+-    name = models.CharField(max_length=100)
+-    state = models.ForeignKey(State, on_delete=models.PROTECT, related_name="cities")
+-    is_active = models.BooleanField(default=True)
+-    created_at = models.DateTimeField(auto_now_add=True)
+-    updated_at = models.DateTimeField(auto_now=True)
+-
+-    class Meta:
+-        ordering = ["name"]
+-        verbose_name_plural = "cities"
+-        constraints = [
+-            models.UniqueConstraint(fields=["name", "state"], name="unique_city_name_per_state"),
+-        ]
+-
+-    def __str__(self):
+-        return f"{self.name}, {self.state.name}"
+-
+-
+-class Pincode(models.Model):
+-    """
+-    A PIN code in a city. One PIN can cover several areas (post offices), so
+-    area_name is part of the key: (code, city, area_name) is unique.
+-    """
+-
+-    code = models.CharField(max_length=6, validators=[pincode_validator], db_index=True)
+-    city = models.ForeignKey(City, on_delete=models.PROTECT, related_name="pincodes")
+-    area_name = models.CharField(max_length=150, blank=True)
+-    is_active = models.BooleanField(default=True)
+-    created_at = models.DateTimeField(auto_now_add=True)
+-    updated_at = models.DateTimeField(auto_now=True)
+-
+-    class Meta:
+-        ordering = ["code", "area_name"]
+-        constraints = [
+-            models.UniqueConstraint(fields=["code", "city", "area_name"], name="unique_pincode_area_per_city"),
+-        ]
+-
+-    def __str__(self):
+-        return f"{self.code} {self.area_name}".strip()
+diff --git a/events/serializers.py b/events/serializers.py
+index daf9ece..3277ba5 100644
+--- a/events/serializers.py
++++ b/events/serializers.py
+@@ -21,34 +21,6 @@ class EventTypeSerializer(serializers.Serializer):
+     sort_order = serializers.IntegerField(read_only=True)
+ 
+ 
+-class StateSerializer(serializers.Serializer):
+-    id = serializers.IntegerField(read_only=True)
+-    name = serializers.CharField(read_only=True)
+-    code = serializers.CharField(read_only=True)
+-    gst_code = serializers.CharField(read_only=True)
+-
+-
+-class CitySerializer(serializers.Serializer):
+-    """state = the state's name (kept as text for the apps), plus its id and code."""
+-
+-    id = serializers.IntegerField(read_only=True)
+-    name = serializers.CharField(read_only=True)
+-    state = serializers.CharField(source="state.name", read_only=True)
+-    state_id = serializers.IntegerField(read_only=True)
+-    state_code = serializers.CharField(source="state.code", read_only=True)
+-
+-
+-class PincodeSerializer(serializers.Serializer):
+-    id = serializers.IntegerField(read_only=True)
+-    pincode = serializers.CharField(source="code", read_only=True)
+-    area_name = serializers.CharField(read_only=True)
+-    city_id = serializers.IntegerField(read_only=True)
+-    city = serializers.CharField(source="city.name", read_only=True)
+-    state_id = serializers.IntegerField(source="city.state_id", read_only=True)
+-    state = serializers.CharField(source="city.state.name", read_only=True)
+-    state_code = serializers.CharField(source="city.state.code", read_only=True)
+-
+-
+ class AdminCategorySerializer(CategorySerializer):
+     is_active = serializers.BooleanField(read_only=True)
+     created_at = serializers.DateTimeField(read_only=True)
+@@ -61,24 +33,6 @@ class AdminEventTypeSerializer(EventTypeSerializer):
+     updated_at = serializers.DateTimeField(read_only=True)
+ 
+ 
+-class AdminCitySerializer(CitySerializer):
+-    is_active = serializers.BooleanField(read_only=True)
+-    created_at = serializers.DateTimeField(read_only=True)
+-    updated_at = serializers.DateTimeField(read_only=True)
+-
+-
+-class AdminStateSerializer(StateSerializer):
+-    is_active = serializers.BooleanField(read_only=True)
+-    created_at = serializers.DateTimeField(read_only=True)
+-    updated_at = serializers.DateTimeField(read_only=True)
+-
+-
+-class AdminPincodeSerializer(PincodeSerializer):
+-    is_active = serializers.BooleanField(read_only=True)
+-    created_at = serializers.DateTimeField(read_only=True)
+-    updated_at = serializers.DateTimeField(read_only=True)
+-
+-
+ # ---------------------------------------------------------------------------
+ # Input (admin create / update). PATCH uses partial=True.
+ # ---------------------------------------------------------------------------
+@@ -102,98 +56,3 @@ class EventTypeInputSerializer(serializers.Serializer):
+ 
+     def validate_name(self, value):
+         return value.strip()
+-
+-
+-class CityInputSerializer(serializers.Serializer):
+-    name = serializers.CharField(max_length=100)
+-    state_id = serializers.IntegerField(min_value=1)
+-    is_active = serializers.BooleanField(required=False)
+-
+-    def validate_name(self, value):
+-        return value.strip()
+-
+-    def validate_state_id(self, value):
+-        from .models import State
+-
+-        if not State.objects.filter(pk=value).exists():
+-            raise serializers.ValidationError("State not found.")
+-        return value
+-
+-
+-class StateInputSerializer(serializers.Serializer):
+-    name = serializers.CharField(max_length=100)
+-    code = serializers.CharField(max_length=5)
+-    gst_code = serializers.RegexField(r"^[0-9]{2}$", required=False, allow_blank=True,
+-                                      error_messages={"invalid": "Use the 2-digit GST state code, e.g. 27."})
+-    is_active = serializers.BooleanField(required=False)
+-
+-    def validate_name(self, value):
+-        return value.strip()
+-
+-    def validate_code(self, value):
+-        return value.strip().upper()
+-
+-
+-class PincodeInputSerializer(serializers.Serializer):
+-    code = serializers.RegexField(r"^[1-9][0-9]{5}$", error_messages={"invalid": "Enter a valid 6-digit pincode."})
+-    city_id = serializers.IntegerField(min_value=1)
+-    area_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+-    is_active = serializers.BooleanField(required=False)
+-
+-    def validate_city_id(self, value):
+-        from .models import City
+-
+-        if not City.objects.filter(pk=value).exists():
+-            raise serializers.ValidationError("City not found.")
+-        return value
+-
+-    def validate_area_name(self, value):
+-        return value.strip()
+-
+-
+-class CitySearchInputSerializer(serializers.Serializer):
+-    """Public dropdown: cities of a state. page_size up to 500 for one-shot dropdowns."""
+-
+-    state_id = serializers.IntegerField(required=False, min_value=1)
+-    search = serializers.CharField(max_length=100, required=False, allow_blank=True)
+-    page = serializers.IntegerField(required=False, min_value=1, default=1)
+-    page_size = serializers.IntegerField(required=False, min_value=1, max_value=500, default=100)
+-
+-
+-class AdminCitySearchInputSerializer(CitySearchInputSerializer):
+-    is_active = serializers.BooleanField(required=False, allow_null=True, default=None)
+-
+-
+-class PincodeLookupInputSerializer(serializers.Serializer):
+-    pincode = serializers.RegexField(r"^[1-9][0-9]{5}$", error_messages={"invalid": "Enter a valid 6-digit pincode."})
+-
+-
+-class AdminPincodeSearchInputSerializer(serializers.Serializer):
+-    pincode = serializers.CharField(max_length=6, required=False, allow_blank=True)  # full or first digits
+-    state_id = serializers.IntegerField(required=False, min_value=1)
+-    city_id = serializers.IntegerField(required=False, min_value=1)
+-    search = serializers.CharField(max_length=100, required=False, allow_blank=True)  # area name
+-    is_active = serializers.BooleanField(required=False, allow_null=True, default=None)
+-    page = serializers.IntegerField(required=False, min_value=1, default=1)
+-    page_size = serializers.IntegerField(required=False, min_value=1, max_value=100, default=20)
+-
+-
+-class BulkInsertInputSerializer(serializers.Serializer):
+-    """JSON bulk insert: {"rows": [{...}, ...], "dry_run": false}. Same columns as the CSV."""
+-
+-    rows = serializers.ListField(child=serializers.DictField(), allow_empty=False)
+-    dry_run = serializers.BooleanField(required=False, default=False)
+-
+-
+-class CsvUploadInputSerializer(serializers.Serializer):
+-    """multipart/form-data: file (.csv) + dry_run (optional)."""
+-
+-    file = serializers.FileField()
+-    dry_run = serializers.BooleanField(required=False, default=False)
+-
+-
+-class IdInputSerializer(serializers.Serializer):
+-    """{"id": 4} - used by detail and delete APIs."""
+-
+-    id = serializers.IntegerField(min_value=1)
+-
+diff --git a/events/ui_instructions/admin.txt b/events/ui_instructions/admin.txt
+index b07945d..c667b44 100644
+--- a/events/ui_instructions/admin.txt
++++ b/events/ui_instructions/admin.txt
+@@ -1,5 +1,6 @@
+-CATALOG (events app) - ADMIN PANEL (#A)
+-=======================================
++CATALOG (events app) + LOCATION MASTER (locations app) - ADMIN PANEL (#A)
++=========================================================================
++Batch 10: states, cities and pincodes moved to the locations app. The URLs did not change.
+ 
+ Base URL: https://<your-domain>/api/v1
+ Send: Authorization: Bearer <admin access token>
+diff --git a/events/ui_instructions/customer.txt b/events/ui_instructions/customer.txt
+index cc3cd8d..e147772 100644
+--- a/events/ui_instructions/customer.txt
++++ b/events/ui_instructions/customer.txt
+@@ -1,5 +1,5 @@
+-CATALOG + LOCATION (events app) - CUSTOMER APP / WEBSITE (#C)
+-=============================================================
++CATALOG (events app) + LOCATION (locations app) - CUSTOMER APP / WEBSITE (#C)
++=============================================================================
+ 
+ Base URL: https://<your-domain>/api/v1
+ These APIs are public (no token needed). Cache the result for the session.
+diff --git a/events/urls.py b/events/urls.py
+index d0e88cf..7cfe917 100644
+--- a/events/urls.py
++++ b/events/urls.py
+@@ -1,5 +1,6 @@
+ """
+-Catalog URLs. Mounted under /api/v1/ in config/urls.py.
++Catalog URLs (categories, event types). Mounted under /api/v1/ in config/urls.py.
++The location URLs (states, cities, pincodes) are in locations/urls.py.
+ 
+ #A = admin   #S = supplier   #C = customer
+ """
+@@ -11,10 +12,6 @@ urlpatterns = [
+     # ---- Public (#S #C) ----------------------------------------------------
+     path("catalog/categories/", views.CategoryListAPIView.as_view(), name="catalog-categories"),
+     path("catalog/event-types/", views.EventTypeListAPIView.as_view(), name="catalog-event-types"),
+-    path("catalog/cities/", views.CityListAPIView.as_view(), name="catalog-cities"),
+-    path("catalog/states/", views.StateListAPIView.as_view(), name="catalog-states"),
+-    path("catalog/cities/search/", views.CitySearchAPIView.as_view(), name="catalog-city-search"),
+-    path("catalog/pincodes/lookup/", views.PincodeLookupAPIView.as_view(), name="catalog-pincode-lookup"),
+ 
+     # ---- #A admin (id goes in the JSON body) -------------------------------
+     path("admin/catalog/categories/", views.AdminCategoryListAPIView.as_view(), name="admin-categories"),
+@@ -28,32 +25,4 @@ urlpatterns = [
+     path("admin/catalog/event-types/detail/", views.AdminEventTypeDetailAPIView.as_view(), name="admin-event-type-detail"),
+     path("admin/catalog/event-types/update/", views.AdminEventTypeUpdateAPIView.as_view(), name="admin-event-type-update"),
+     path("admin/catalog/event-types/delete/", views.AdminEventTypeDeleteAPIView.as_view(), name="admin-event-type-delete"),
+-
+-    path("admin/catalog/cities/", views.AdminCityListAPIView.as_view(), name="admin-cities"),
+-    path("admin/catalog/cities/create/", views.AdminCityCreateAPIView.as_view(), name="admin-city-create"),
+-    path("admin/catalog/cities/detail/", views.AdminCityDetailAPIView.as_view(), name="admin-city-detail"),
+-    path("admin/catalog/cities/update/", views.AdminCityUpdateAPIView.as_view(), name="admin-city-update"),
+-    path("admin/catalog/cities/delete/", views.AdminCityDeleteAPIView.as_view(), name="admin-city-delete"),
+-    path("admin/catalog/cities/search/", views.AdminCitySearchAPIView.as_view(), name="admin-city-search"),
+-    path("admin/catalog/cities/bulk-insert/", views.AdminCityBulkInsertAPIView.as_view()),
+-    path("admin/catalog/cities/csv-upload/", views.AdminCityCsvUploadAPIView.as_view()),
+-    path("admin/catalog/cities/csv-sample/", views.AdminCityCsvSampleAPIView.as_view()),
+-
+-    path("admin/catalog/states/", views.AdminStateListAPIView.as_view(), name="admin-states"),
+-    path("admin/catalog/states/create/", views.AdminStateCreateAPIView.as_view()),
+-    path("admin/catalog/states/detail/", views.AdminStateDetailAPIView.as_view()),
+-    path("admin/catalog/states/update/", views.AdminStateUpdateAPIView.as_view()),
+-    path("admin/catalog/states/delete/", views.AdminStateDeleteAPIView.as_view()),
+-    path("admin/catalog/states/bulk-insert/", views.AdminStateBulkInsertAPIView.as_view()),
+-    path("admin/catalog/states/csv-upload/", views.AdminStateCsvUploadAPIView.as_view()),
+-    path("admin/catalog/states/csv-sample/", views.AdminStateCsvSampleAPIView.as_view()),
+-
+-    path("admin/catalog/pincodes/search/", views.AdminPincodeSearchAPIView.as_view()),
+-    path("admin/catalog/pincodes/create/", views.AdminPincodeCreateAPIView.as_view()),
+-    path("admin/catalog/pincodes/detail/", views.AdminPincodeDetailAPIView.as_view()),
+-    path("admin/catalog/pincodes/update/", views.AdminPincodeUpdateAPIView.as_view()),
+-    path("admin/catalog/pincodes/delete/", views.AdminPincodeDeleteAPIView.as_view()),
+-    path("admin/catalog/pincodes/bulk-insert/", views.AdminPincodeBulkInsertAPIView.as_view()),
+-    path("admin/catalog/pincodes/csv-upload/", views.AdminPincodeCsvUploadAPIView.as_view()),
+-    path("admin/catalog/pincodes/csv-sample/", views.AdminPincodeCsvSampleAPIView.as_view()),
+ ]
+diff --git a/events/views.py b/events/views.py
+index 5cb6394..617b37d 100644
+--- a/events/views.py
++++ b/events/views.py
+@@ -1,6 +1,6 @@
+ """
+-Catalog APIs: categories, event types, and the location master
+-(states, cities, pincodes) with bulk insert, CSV upload and CSV samples.
++Catalog APIs: categories and event types.
++The location master (states, cities, pincodes) is in the locations app.
+ 
+ #A = admin   #S = supplier   #C = customer
+ 
+@@ -8,43 +8,26 @@ Public lists show only active items. Admin APIs show everything and can
+ add / edit / delete. Ids are never in the URL; they go in the JSON body. An item that is already used by other records cannot be
+ deleted; set is_active=false instead.
+ """
+-import math
+-
+-from django.db.models import ProtectedError, Q
+-from django.shortcuts import get_object_or_404
+-from rest_framework import serializers, status
+ from rest_framework.permissions import AllowAny
+ from rest_framework.response import Response
+ from rest_framework.views import APIView
+ 
+-from adminpanel.services import log_action
+-from common.permissions import IsAdmin
++from common.admin_crud import (
++    CatalogAdminCreateAPIView,
++    CatalogAdminDeleteAPIView,
++    CatalogAdminDetailAPIView,
++    CatalogAdminListAPIView,
++    CatalogAdminUpdateAPIView,
++)
+ 
+-from . import locations
+-from .models import Category, City, EventType, Pincode, State
++from .models import Category, EventType
+ from .serializers import (
+     AdminCategorySerializer,
+-    AdminCitySearchInputSerializer,
+-    AdminCitySerializer,
+     AdminEventTypeSerializer,
+-    AdminPincodeSearchInputSerializer,
+-    AdminPincodeSerializer,
+-    AdminStateSerializer,
+-    BulkInsertInputSerializer,
+     CategoryInputSerializer,
+     CategorySerializer,
+-    CityInputSerializer,
+-    CitySearchInputSerializer,
+-    CitySerializer,
+-    CsvUploadInputSerializer,
+     EventTypeInputSerializer,
+     EventTypeSerializer,
+-    IdInputSerializer,
+-    PincodeInputSerializer,
+-    PincodeLookupInputSerializer,
+-    PincodeSerializer,
+-    StateInputSerializer,
+-    StateSerializer,
+ )
+ 
+ 
+@@ -74,181 +57,11 @@ class EventTypeListAPIView(APIView):
+         return Response(EventTypeSerializer(event_types, many=True).data)
+ 
+ 
+-class CityListAPIView(APIView):
+-    """#S #C  GET /api/v1/catalog/cities/  -> active cities."""
+-
+-    authentication_classes = []
+-    permission_classes = [AllowAny]
+-
+-    def get(self, request):
+-        cities = City.objects.filter(is_active=True, state__is_active=True).select_related("state")
+-        return Response(CitySerializer(cities, many=True).data)
+-
+-
+-def page_response(queryset, serializer_class, filters):
+-    page, page_size = filters["page"], filters["page_size"]
+-    total = queryset.count()
+-    start = (page - 1) * page_size
+-    return Response({
+-        "count": total,
+-        "page": page,
+-        "page_size": page_size,
+-        "total_pages": math.ceil(total / page_size),
+-        "results": serializer_class(queryset[start:start + page_size], many=True).data,
+-    })
+-
+-
+-class StateListAPIView(APIView):
+-    """#S #C  GET /api/v1/catalog/states/  -> active states (first dropdown)."""
+-
+-    authentication_classes = []
+-    permission_classes = [AllowAny]
+-
+-    def get(self, request):
+-        return Response(StateSerializer(State.objects.filter(is_active=True), many=True).data)
+-
+-
+-class CitySearchAPIView(APIView):
+-    """
+-    #S #C  POST /api/v1/catalog/cities/search/  {"state_id", "search", "page", "page_size" (max 500)}
+-    Second dropdown: active cities of the chosen state, A-Z.
+-    """
+-
+-    authentication_classes = []
+-    permission_classes = [AllowAny]
+-
+-    def post(self, request):
+-        serializer = CitySearchInputSerializer(data=request.data)
+-        serializer.is_valid(raise_exception=True)
+-        filters = serializer.validated_data
+-        cities = City.objects.filter(is_active=True, state__is_active=True).select_related("state")
+-        if filters.get("state_id"):
+-            cities = cities.filter(state_id=filters["state_id"])
+-        if filters.get("search"):
+-            cities = cities.filter(name__icontains=filters["search"].strip())
+-        return page_response(cities, CitySerializer, filters)
+-
+-
+-class PincodeLookupAPIView(APIView):
+-    """
+-    #S #C  POST /api/v1/catalog/pincodes/lookup/  {"pincode": "411045"}
+-    -> {"pincode", "found", "results": [{"area_name", "city_id", "city", "state_id", "state", "state_code"}]}
+-    Fill city + state on forms when the user types a pincode. found=false is not an error.
+-    """
+-
+-    authentication_classes = []
+-    permission_classes = [AllowAny]
+-
+-    def post(self, request):
+-        serializer = PincodeLookupInputSerializer(data=request.data)
+-        serializer.is_valid(raise_exception=True)
+-        pincode = serializer.validated_data["pincode"]
+-        results = PincodeSerializer(locations.lookup_pincode(pincode), many=True).data
+-        return Response({"pincode": pincode, "found": bool(results), "results": results})
+-
+-
+ # ===========================================================================
+ # Admin management  (#A)
+-#
+-# Same 5 APIs for categories, event types and cities:
+-#   GET  .../            list (active and inactive)
+-#   POST .../create/     {"name": ..., ...}
+-#   POST .../detail/     {"id": 4}
+-#   POST .../update/     {"id": 4, ...only the fields to change}
+-#   POST .../delete/     {"id": 4}
+-#
+-# The base classes hold the shared code. Each catalog item only says which
+-# model and serializers to use.
++# Same 5 APIs for categories and event types (see common/admin_crud.py).
+ # ===========================================================================
+ 
+-class CatalogAdminBase(APIView):
+-    permission_classes = [IsAdmin]
+-
+-    model = None                 # e.g. Category
+-    output_serializer = None     # e.g. AdminCategorySerializer
+-    input_serializer = None      # e.g. CategoryInputSerializer
+-    log_name = ""                # e.g. "category" -> "category.create"
+-
+-    def get_item(self, request):
+-        serializer = IdInputSerializer(data=request.data)
+-        serializer.is_valid(raise_exception=True)
+-        return get_object_or_404(self.model, pk=serializer.validated_data["id"])
+-
+-    def is_duplicate(self, values, exclude_id=None):
+-        """True when another item already has the same name (any letter case)."""
+-        duplicates = self.model.objects.filter(name__iexact=values["name"])
+-        if exclude_id:
+-            duplicates = duplicates.exclude(pk=exclude_id)
+-        return duplicates.exists()
+-
+-    def check_duplicate(self, values, exclude_id=None):
+-        if self.is_duplicate(values, exclude_id):
+-            raise serializers.ValidationError({"name": ["An item with this name already exists."]})
+-
+-    def current_values(self, item):
+-        """Values used for the duplicate check when only some fields change."""
+-        return {"name": item.name}
+-
+-
+-class CatalogAdminListAPIView(CatalogAdminBase):
+-    def get(self, request):
+-        return Response(self.output_serializer(self.model.objects.all(), many=True).data)
+-
+-
+-class CatalogAdminCreateAPIView(CatalogAdminBase):
+-    def post(self, request):
+-        serializer = self.input_serializer(data=request.data)
+-        serializer.is_valid(raise_exception=True)
+-        self.check_duplicate(serializer.validated_data)
+-
+-        item = self.model.objects.create(**serializer.validated_data)
+-        data = self.output_serializer(item).data
+-        log_action(request, action=f"{self.log_name}.create", target=item, after=dict(data))
+-        return Response(data, status=status.HTTP_201_CREATED)
+-
+-
+-class CatalogAdminDetailAPIView(CatalogAdminBase):
+-    def post(self, request):
+-        return Response(self.output_serializer(self.get_item(request)).data)
+-
+-
+-class CatalogAdminUpdateAPIView(CatalogAdminBase):
+-    def post(self, request):
+-        item = self.get_item(request)
+-        serializer = self.input_serializer(data=request.data, partial=True)
+-        serializer.is_valid(raise_exception=True)
+-        changes = serializer.validated_data
+-
+-        self.check_duplicate({**self.current_values(item), **changes}, exclude_id=item.pk)
+-
+-        before = dict(self.output_serializer(item).data)
+-        for field, value in changes.items():
+-            setattr(item, field, value)
+-        if changes:
+-            item.save(update_fields=[*changes, "updated_at"])
+-
+-        after = dict(self.output_serializer(item).data)
+-        log_action(request, action=f"{self.log_name}.update", target=item, before=before, after=after)
+-        return Response(after)
+-
+-
+-class CatalogAdminDeleteAPIView(CatalogAdminBase):
+-    def post(self, request):
+-        item = self.get_item(request)
+-        item_id = item.pk
+-        before = dict(self.output_serializer(item).data)
+-        try:
+-            item.delete()
+-        except ProtectedError:
+-            return Response(
+-                {"message": "This item is in use. Set is_active to false instead.", "errors": {}},
+-                status=status.HTTP_409_CONFLICT,
+-            )
+-        item.pk = item_id  # keep the id for the audit log
+-        log_action(request, action=f"{self.log_name}.delete", target=item, before=before)
+-        return Response({"message": "Deleted."})
+-
+-
+ # ---- Categories -----------------------------------------------------------
+ 
+ class CategoryAdminMixin:
+@@ -305,297 +118,3 @@ class AdminEventTypeUpdateAPIView(EventTypeAdminMixin, CatalogAdminUpdateAPIView
+ 
+ class AdminEventTypeDeleteAPIView(EventTypeAdminMixin, CatalogAdminDeleteAPIView):
+     """#A  POST /api/v1/admin/catalog/event-types/delete/   {"id"}"""
+-
+-
+-# ---- States (unique name and code) ----------------------------------------
+-
+-class StateAdminMixin:
+-    model = State
+-    output_serializer = AdminStateSerializer
+-    input_serializer = StateInputSerializer
+-    log_name = "state"
+-
+-    def is_duplicate(self, values, exclude_id=None):
+-        duplicates = State.objects.filter(Q(name__iexact=values["name"]) | Q(code__iexact=values["code"]))
+-        if exclude_id:
+-            duplicates = duplicates.exclude(pk=exclude_id)
+-        return duplicates.exists()
+-
+-    def check_duplicate(self, values, exclude_id=None):
+-        if self.is_duplicate(values, exclude_id):
+-            raise serializers.ValidationError({"name": ["A state with this name or code already exists."]})
+-
+-    def current_values(self, item):
+-        return {"name": item.name, "code": item.code}
+-
+-
+-class AdminStateListAPIView(StateAdminMixin, CatalogAdminListAPIView):
+-    """#A  GET  /api/v1/admin/catalog/states/"""
+-
+-
+-class AdminStateCreateAPIView(StateAdminMixin, CatalogAdminCreateAPIView):
+-    """#A  POST /api/v1/admin/catalog/states/create/   {"name", "code", "gst_code", "is_active"}"""
+-
+-
+-class AdminStateDetailAPIView(StateAdminMixin, CatalogAdminDetailAPIView):
+-    """#A  POST /api/v1/admin/catalog/states/detail/   {"id"}"""
+-
+-
+-class AdminStateUpdateAPIView(StateAdminMixin, CatalogAdminUpdateAPIView):
+-    """#A  POST /api/v1/admin/catalog/states/update/   {"id", ...}"""
+-
+-
+-class AdminStateDeleteAPIView(StateAdminMixin, CatalogAdminDeleteAPIView):
+-    """#A  POST /api/v1/admin/catalog/states/delete/   {"id"}  (409 while it has cities)"""
+-
+-
+-# ---- Cities (unique by name + state) --------------------------------------
+-
+-class CityAdminMixin:
+-    model = City
+-    output_serializer = AdminCitySerializer
+-    input_serializer = CityInputSerializer
+-    log_name = "city"
+-
+-    def is_duplicate(self, values, exclude_id=None):
+-        duplicates = City.objects.filter(name__iexact=values["name"], state_id=values["state_id"])
+-        if exclude_id:
+-            duplicates = duplicates.exclude(pk=exclude_id)
+-        return duplicates.exists()
+-
+-    def check_duplicate(self, values, exclude_id=None):
+-        if self.is_duplicate(values, exclude_id):
+-            raise serializers.ValidationError({"name": ["This city already exists in this state."]})
+-
+-    def current_values(self, item):
+-        return {"name": item.name, "state_id": item.state_id}
+-
+-
+-class AdminCityListAPIView(CityAdminMixin, CatalogAdminListAPIView):
+-    """#A  GET  /api/v1/admin/catalog/cities/   (all; use search/ for big lists)"""
+-
+-    def get(self, request):
+-        return Response(AdminCitySerializer(City.objects.select_related("state"), many=True).data)
+-
+-
+-class AdminCityCreateAPIView(CityAdminMixin, CatalogAdminCreateAPIView):
+-    """#A  POST /api/v1/admin/catalog/cities/create/   {"name", "state_id", "is_active"}"""
+-
+-
+-class AdminCityDetailAPIView(CityAdminMixin, CatalogAdminDetailAPIView):
+-    """#A  POST /api/v1/admin/catalog/cities/detail/   {"id"}"""
+-
+-
+-class AdminCityUpdateAPIView(CityAdminMixin, CatalogAdminUpdateAPIView):
+-    """#A  POST /api/v1/admin/catalog/cities/update/   {"id", ...}"""
+-
+-
+-class AdminCityDeleteAPIView(CityAdminMixin, CatalogAdminDeleteAPIView):
+-    """#A  POST /api/v1/admin/catalog/cities/delete/   {"id"}"""
+-
+-
+-class AdminCitySearchAPIView(APIView):
+-    """#A  POST /api/v1/admin/catalog/cities/search/  {"state_id", "search", "is_active", "page", "page_size"}"""
+-
+-    permission_classes = [IsAdmin]
+-
+-    def post(self, request):
+-        serializer = AdminCitySearchInputSerializer(data=request.data)
+-        serializer.is_valid(raise_exception=True)
+-        filters = serializer.validated_data
+-        cities = City.objects.select_related("state")
+-        if filters.get("state_id"):
+-            cities = cities.filter(state_id=filters["state_id"])
+-        if filters.get("search"):
+-            cities = cities.filter(name__icontains=filters["search"].strip())
+-        if filters["is_active"] is not None:
+-            cities = cities.filter(is_active=filters["is_active"])
+-        return page_response(cities, AdminCitySerializer, filters)
+-
+-
+-# ---- Pincodes (unique by pincode + city + area) ---------------------------
+-
+-class PincodeAdminMixin:
+-    model = Pincode
+-    output_serializer = AdminPincodeSerializer
+-    input_serializer = PincodeInputSerializer
+-    log_name = "pincode"
+-
+-    def is_duplicate(self, values, exclude_id=None):
+-        duplicates = Pincode.objects.filter(
+-            code=values["code"], city_id=values["city_id"], area_name__iexact=values.get("area_name", "")
+-        )
+-        if exclude_id:
+-            duplicates = duplicates.exclude(pk=exclude_id)
+-        return duplicates.exists()
+-
+-    def check_duplicate(self, values, exclude_id=None):
+-        if self.is_duplicate(values, exclude_id):
+-            raise serializers.ValidationError({"code": ["This pincode and area already exist in this city."]})
+-
+-    def current_values(self, item):
+-        return {"code": item.code, "city_id": item.city_id, "area_name": item.area_name}
+-
+-
+-class AdminPincodeCreateAPIView(PincodeAdminMixin, CatalogAdminCreateAPIView):
+-    """#A  POST /api/v1/admin/catalog/pincodes/create/   {"code", "city_id", "area_name", "is_active"}"""
+-
+-
+-class AdminPincodeDetailAPIView(PincodeAdminMixin, CatalogAdminDetailAPIView):
+-    """#A  POST /api/v1/admin/catalog/pincodes/detail/   {"id"}"""
+-
+-
+-class AdminPincodeUpdateAPIView(PincodeAdminMixin, CatalogAdminUpdateAPIView):
+-    """#A  POST /api/v1/admin/catalog/pincodes/update/   {"id", ...}"""
+-
+-
+-class AdminPincodeDeleteAPIView(PincodeAdminMixin, CatalogAdminDeleteAPIView):
+-    """#A  POST /api/v1/admin/catalog/pincodes/delete/   {"id"}"""
+-
+-
+-class AdminPincodeSearchAPIView(APIView):
+-    """
+-    #A  POST /api/v1/admin/catalog/pincodes/search/
+-        {"pincode" (full or first digits), "state_id", "city_id", "search" (area), "is_active", "page", "page_size"}
+-    """
+-
+-    permission_classes = [IsAdmin]
+-
+-    def post(self, request):
+-        serializer = AdminPincodeSearchInputSerializer(data=request.data)
+-        serializer.is_valid(raise_exception=True)
+-        filters = serializer.validated_data
+-        pincodes = Pincode.objects.select_related("city__state")
+-        if filters.get("pincode"):
+-            pincodes = pincodes.filter(code__startswith=filters["pincode"].strip())
+-        if filters.get("state_id"):
+-            pincodes = pincodes.filter(city__state_id=filters["state_id"])
+-        if filters.get("city_id"):
+-            pincodes = pincodes.filter(city_id=filters["city_id"])
+-        if filters.get("search"):
+-            pincodes = pincodes.filter(area_name__icontains=filters["search"].strip())
+-        if filters["is_active"] is not None:
+-            pincodes = pincodes.filter(is_active=filters["is_active"])
+-        return page_response(pincodes, AdminPincodeSerializer, filters)
+-
+-
+-# ===========================================================================
+-# Bulk insert, CSV upload, CSV sample  (#A)  - for states, cities and pincodes
+-#
+-#   POST .../bulk-insert/  JSON {"rows": [{...}], "dry_run": false}
+-#   POST .../csv-upload/   multipart: file (.csv) + dry_run
+-#   GET  .../csv-sample/   a CSV with the right columns and 2 example rows
+-#
+-# Rows are added or updated. All rows are checked first: if any has an error,
+-# nothing is saved and the answer (400) lists every error with its row number.
+-# Order for a new setup: states -> cities -> pincodes.
+-# ===========================================================================
+-
+-class BulkBase(APIView):
+-    permission_classes = [IsAdmin]
+-    throttle_scope = "uploads"
+-    kind = ""  # "states" | "cities" | "pincodes"
+-
+-    def run(self, request, rows, dry_run, source):
+-        try:
+-            result = locations.BULK[self.kind](rows, dry_run=dry_run)
+-        except locations.BulkErrors as problem:
+-            return Response(
+-                {
+-                    "message": f"{len(problem.errors)} row(s) have errors. Nothing was saved.",
+-                    "errors": {"rows": problem.errors},
+-                },
+-                status=status.HTTP_400_BAD_REQUEST,
+-            )
+-        if not dry_run:
+-            log_action(
+-                request, action=f"{self.kind}.bulk", target=None,
+-                after={"source": source, "created": result["created"], "updated": result["updated"]},
+-            )
+-        return Response(result, status=status.HTTP_200_OK if dry_run else status.HTTP_201_CREATED)
+-
+-
+-class BulkInsertAPIView(BulkBase):
+-    def post(self, request):
+-        serializer = BulkInsertInputSerializer(data=request.data)
+-        serializer.is_valid(raise_exception=True)
+-        data = serializer.validated_data
+-        rows = [{str(key).strip().lower(): value for key, value in row.items()} for row in data["rows"]]
+-        return self.run(request, rows, data["dry_run"], "json")
+-
+-
+-class CsvUploadAPIView(BulkBase):
+-    def post(self, request):
+-        serializer = CsvUploadInputSerializer(data=request.data)
+-        serializer.is_valid(raise_exception=True)
+-        data = serializer.validated_data
+-        rows = locations.read_csv(data["file"])
+-        return self.run(request, rows, data["dry_run"], "csv")
+-
+-
+-class CsvSampleAPIView(APIView):
+-    permission_classes = [IsAdmin]
+-    kind = ""
+-
+-    def get(self, request):
+-        from adminpanel.exports import csv_response
+-
+-        header, rows = locations.SAMPLES[self.kind]
+-        return csv_response(f"{self.kind}-sample", header, rows)
+-
+-
+-class AdminStateBulkInsertAPIView(BulkInsertAPIView):
+-    """#A  POST /api/v1/admin/catalog/states/bulk-insert/  {"rows": [{"name", "code", "gst_code", "is_active"}]}"""
+-
+-    kind = "states"
+-
+-
+-class AdminStateCsvUploadAPIView(CsvUploadAPIView):
+-    """#A  POST /api/v1/admin/catalog/states/csv-upload/  file: name,code,gst_code,is_active"""
+-
+-    kind = "states"
+-
+-
+-class AdminStateCsvSampleAPIView(CsvSampleAPIView):
+-    """#A  GET /api/v1/admin/catalog/states/csv-sample/"""
+-
+-    kind = "states"
+-
+-
+-class AdminCityBulkInsertAPIView(BulkInsertAPIView):
+-    """#A  POST /api/v1/admin/catalog/cities/bulk-insert/  {"rows": [{"name", "state_code", "is_active"}]}"""
+-
+-    kind = "cities"
+-
+-
+-class AdminCityCsvUploadAPIView(CsvUploadAPIView):
+-    """#A  POST /api/v1/admin/catalog/cities/csv-upload/  file: name,state_code,is_active"""
+-
+-    kind = "cities"
+-
+-
+-class AdminCityCsvSampleAPIView(CsvSampleAPIView):
+-    """#A  GET /api/v1/admin/catalog/cities/csv-sample/"""
+-
+-    kind = "cities"
+-
+-
+-class AdminPincodeBulkInsertAPIView(BulkInsertAPIView):
+-    """
+-    #A  POST /api/v1/admin/catalog/pincodes/bulk-insert/
+-        {"rows": [{"pincode", "area_name", "city", "state_code", "is_active"}]}
+-    """
+-
+-    kind = "pincodes"
+-
+-
+-class AdminPincodeCsvUploadAPIView(CsvUploadAPIView):
+-    """#A  POST /api/v1/admin/catalog/pincodes/csv-upload/  file: pincode,area_name,city,state_code,is_active"""
+-
+-    kind = "pincodes"
+-
+-
+-class AdminPincodeCsvSampleAPIView(CsvSampleAPIView):
+-    """#A  GET /api/v1/admin/catalog/pincodes/csv-sample/"""
+-
+-    kind = "pincodes"
+diff --git a/listings/migrations/0002_batch10_city_to_locations.py b/listings/migrations/0002_batch10_city_to_locations.py
+new file mode 100644
+index 0000000..723e557
+--- /dev/null
++++ b/listings/migrations/0002_batch10_city_to_locations.py
+@@ -0,0 +1,26 @@
++"""
++Batch 10: City moved from the events app to the locations app.
++The link table (listings_listing_cities) does not change; only Django's view of it does.
++"""
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("listings", "0001_initial"),
++        ("locations", "0001_initial"),
++    ]
++
++    operations = [
++        migrations.SeparateDatabaseAndState(
++            database_operations=[],
++            state_operations=[
++                migrations.AlterField(
++                    model_name="listing",
++                    name="cities",
++                    field=models.ManyToManyField(blank=True, related_name="listings", to="locations.city"),
++                ),
++            ],
++        ),
++    ]
+diff --git a/listings/models.py b/listings/models.py
+index 307e516..66e7393 100644
+--- a/listings/models.py
++++ b/listings/models.py
+@@ -40,7 +40,7 @@ class Listing(models.Model):
+     price = models.DecimalField(max_digits=10, decimal_places=2)
+     price_unit = models.CharField(max_length=12, choices=PriceUnit.choices, default=PriceUnit.PER_EVENT)
+     event_types = models.ManyToManyField("events.EventType", blank=True, related_name="listings")
+-    cities = models.ManyToManyField("events.City", blank=True, related_name="listings")
++    cities = models.ManyToManyField("locations.City", blank=True, related_name="listings")
+     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT, db_index=True)
+     # Admin's reason for the last reject, shown to the supplier.
+     status_reason = models.TextField(blank=True)
+diff --git a/listings/serializers.py b/listings/serializers.py
+index 8db9535..14bab17 100644
+--- a/listings/serializers.py
++++ b/listings/serializers.py
+@@ -2,9 +2,10 @@
+ from rest_framework import serializers
+ 
+ from common.storage.s3 import file_url
+-from events.locations import LocationFilterInputSerializer
+-from events.models import Category, City, EventType
+-from events.serializers import CitySerializer as EventsCitySerializer
++from events.models import Category, EventType
++from locations.models import City
++from locations.serializers import CitySerializer as LocationCitySerializer
++from locations.services import LocationFilterInputSerializer
+ 
+ from .models import Listing
+ 
+@@ -35,7 +36,7 @@ class NamedItemSerializer(serializers.Serializer):
+     name = serializers.CharField(read_only=True)
+ 
+ 
+-CitySerializer = EventsCitySerializer  # {id, name, state, state_id, state_code}
++CitySerializer = LocationCitySerializer  # {id, name, state, state_id, state_code}
+ 
+ 
+ class ListingCardSerializer(serializers.Serializer):
+diff --git a/listings/views.py b/listings/views.py
+index 1a56367..7bc7827 100644
+--- a/listings/views.py
++++ b/listings/views.py
+@@ -18,8 +18,8 @@ from accounts.models import SupplierProfile
+ from adminpanel.services import log_action
+ from notifications.services import notify
+ from common.permissions import IsAdmin, IsSupplier
+-from events.locations import filter_by_location
+ from events.models import Category
++from locations.services import filter_by_location
+ 
+ from reviews.services import with_supplier_rating
+ 
+diff --git a/locations/__init__.py b/locations/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/locations/apps.py b/locations/apps.py
+new file mode 100644
+index 0000000..7b2f034
+--- /dev/null
++++ b/locations/apps.py
+@@ -0,0 +1,6 @@
++from django.apps import AppConfig
++
++
++class LocationsConfig(AppConfig):
++    name = "locations"
++    verbose_name = "Locations"
+diff --git a/events/india_post.py b/locations/india_post.py
+similarity index 100%
+rename from events/india_post.py
+rename to locations/india_post.py
+diff --git a/events/india_states.py b/locations/india_states.py
+similarity index 100%
+rename from events/india_states.py
+rename to locations/india_states.py
+diff --git a/locations/management/__init__.py b/locations/management/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/locations/management/commands/__init__.py b/locations/management/commands/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/events/management/commands/load_pincodes.py b/locations/management/commands/load_pincodes.py
+similarity index 99%
+rename from events/management/commands/load_pincodes.py
+rename to locations/management/commands/load_pincodes.py
+index 639ace7..22b4267 100644
+--- a/events/management/commands/load_pincodes.py
++++ b/locations/management/commands/load_pincodes.py
+@@ -21,7 +21,7 @@ import os
+ 
+ from django.core.management.base import BaseCommand, CommandError
+ 
+-from events import india_post
++from locations import india_post
+ 
+ 
+ class Command(BaseCommand):
+diff --git a/locations/migrations/0001_initial.py b/locations/migrations/0001_initial.py
+new file mode 100644
+index 0000000..ba76910
+--- /dev/null
++++ b/locations/migrations/0001_initial.py
+@@ -0,0 +1,155 @@
++"""
++Batch 10: the location master moves from the events app to this app.
++
++The tables stay exactly as they are (events_state, events_city, events_pincode):
++this migration only tells Django the models now belong to "locations".
++Nothing is created, copied or deleted in the database. Django's content types
++(used by permissions and the admin log) are renamed to the new app.
++"""
++import django.core.validators
++import django.db.models.deletion
++from django.db import migrations, models
++
++MODELS = ("state", "city", "pincode")
++
++
++def move_content_types(apps, schema_editor):
++    ContentType = apps.get_model("contenttypes", "ContentType")
++    for model in MODELS:
++        if not ContentType.objects.filter(app_label="locations", model=model).exists():
++            ContentType.objects.filter(app_label="events", model=model).update(app_label="locations")
++
++
++def move_content_types_back(apps, schema_editor):
++    ContentType = apps.get_model("contenttypes", "ContentType")
++    for model in MODELS:
++        if not ContentType.objects.filter(app_label="events", model=model).exists():
++            ContentType.objects.filter(app_label="locations", model=model).update(app_label="events")
++
++
++class Migration(migrations.Migration):
++
++    initial = True
++
++    dependencies = [
++        ("contenttypes", "0002_remove_content_type_name"),
++        ("events", "0003_batch7_location_master"),  # the tables are made there
++    ]
++
++    operations = [
++        migrations.SeparateDatabaseAndState(
++            database_operations=[],
++            state_operations=[
++                migrations.CreateModel(
++                    name="State",
++                    fields=[
++                        (
++                            "id",
++                            models.BigAutoField(
++                                auto_created=True,
++                                primary_key=True,
++                                serialize=False,
++                                verbose_name="ID",
++                            ),
++                        ),
++                        ("name", models.CharField(max_length=100, unique=True)),
++                        ("code", models.CharField(max_length=5, unique=True)),
++                        ("gst_code", models.CharField(blank=True, max_length=2)),
++                        ("is_active", models.BooleanField(default=True)),
++                        ("created_at", models.DateTimeField(auto_now_add=True)),
++                        ("updated_at", models.DateTimeField(auto_now=True)),
++                    ],
++                    options={
++                        "db_table": "events_state",
++                        "ordering": ["name"],
++                    },
++                ),
++                migrations.CreateModel(
++                    name="City",
++                    fields=[
++                        (
++                            "id",
++                            models.BigAutoField(
++                                auto_created=True,
++                                primary_key=True,
++                                serialize=False,
++                                verbose_name="ID",
++                            ),
++                        ),
++                        ("name", models.CharField(max_length=100)),
++                        ("is_active", models.BooleanField(default=True)),
++                        ("created_at", models.DateTimeField(auto_now_add=True)),
++                        ("updated_at", models.DateTimeField(auto_now=True)),
++                        (
++                            "state",
++                            models.ForeignKey(
++                                on_delete=django.db.models.deletion.PROTECT,
++                                related_name="cities",
++                                to="locations.state",
++                            ),
++                        ),
++                    ],
++                    options={
++                        "verbose_name_plural": "cities",
++                        "db_table": "events_city",
++                        "ordering": ["name"],
++                    },
++                ),
++                migrations.CreateModel(
++                    name="Pincode",
++                    fields=[
++                        (
++                            "id",
++                            models.BigAutoField(
++                                auto_created=True,
++                                primary_key=True,
++                                serialize=False,
++                                verbose_name="ID",
++                            ),
++                        ),
++                        (
++                            "code",
++                            models.CharField(
++                                db_index=True,
++                                max_length=6,
++                                validators=[
++                                    django.core.validators.RegexValidator(
++                                        "^[1-9][0-9]{5}$", "Enter a valid 6-digit pincode."
++                                    )
++                                ],
++                            ),
++                        ),
++                        ("area_name", models.CharField(blank=True, max_length=150)),
++                        ("is_active", models.BooleanField(default=True)),
++                        ("created_at", models.DateTimeField(auto_now_add=True)),
++                        ("updated_at", models.DateTimeField(auto_now=True)),
++                        (
++                            "city",
++                            models.ForeignKey(
++                                on_delete=django.db.models.deletion.PROTECT,
++                                related_name="pincodes",
++                                to="locations.city",
++                            ),
++                        ),
++                    ],
++                    options={
++                        "db_table": "events_pincode",
++                        "ordering": ["code", "area_name"],
++                        "constraints": [
++                            models.UniqueConstraint(
++                                fields=("code", "city", "area_name"),
++                                name="unique_pincode_area_per_city",
++                            )
++                        ],
++                    },
++                ),
++                migrations.AddConstraint(
++                    model_name="city",
++                    constraint=models.UniqueConstraint(
++                        fields=("name", "state"), name="unique_city_name_per_state"
++                    ),
++                ),
++            ],
++        ),
++        migrations.RunPython(move_content_types, move_content_types_back),
++    ]
+diff --git a/locations/migrations/__init__.py b/locations/migrations/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/locations/models.py b/locations/models.py
+new file mode 100644
+index 0000000..9f95161
+--- /dev/null
++++ b/locations/models.py
+@@ -0,0 +1,73 @@
++"""
++Location master, managed by admin and read by everyone: State -> City -> Pincode.
++
++These models were in the events app until batch 10. The tables keep their old
++names (events_state, events_city, events_pincode), so moving them changed no data.
++"""
++from django.core.validators import RegexValidator
++from django.db import models
++
++# An Indian PIN code: 6 digits, the first is not 0.
++PINCODE_REGEX = r"^[1-9][0-9]{5}$"
++pincode_validator = RegexValidator(PINCODE_REGEX, "Enter a valid 6-digit pincode.")
++
++
++class State(models.Model):
++    """A state or union territory. code = GST short code (MH), gst_code = 2-digit GST code (27)."""
++
++    name = models.CharField(max_length=100, unique=True)
++    code = models.CharField(max_length=5, unique=True)
++    gst_code = models.CharField(max_length=2, blank=True)
++    is_active = models.BooleanField(default=True)
++    created_at = models.DateTimeField(auto_now_add=True)
++    updated_at = models.DateTimeField(auto_now=True)
++
++    class Meta:
++        db_table = "events_state"  # table made in batch 7, kept when the model moved here
++        ordering = ["name"]
++
++    def __str__(self):
++        return self.name
++
++
++class City(models.Model):
++    name = models.CharField(max_length=100)
++    state = models.ForeignKey(State, on_delete=models.PROTECT, related_name="cities")
++    is_active = models.BooleanField(default=True)
++    created_at = models.DateTimeField(auto_now_add=True)
++    updated_at = models.DateTimeField(auto_now=True)
++
++    class Meta:
++        db_table = "events_city"
++        ordering = ["name"]
++        verbose_name_plural = "cities"
++        constraints = [
++            models.UniqueConstraint(fields=["name", "state"], name="unique_city_name_per_state"),
++        ]
++
++    def __str__(self):
++        return f"{self.name}, {self.state.name}"
++
++
++class Pincode(models.Model):
++    """
++    A PIN code in a city. One PIN can cover several areas (post offices), so
++    area_name is part of the key: (code, city, area_name) is unique.
++    """
++
++    code = models.CharField(max_length=6, validators=[pincode_validator], db_index=True)
++    city = models.ForeignKey(City, on_delete=models.PROTECT, related_name="pincodes")
++    area_name = models.CharField(max_length=150, blank=True)
++    is_active = models.BooleanField(default=True)
++    created_at = models.DateTimeField(auto_now_add=True)
++    updated_at = models.DateTimeField(auto_now=True)
++
++    class Meta:
++        db_table = "events_pincode"
++        ordering = ["code", "area_name"]
++        constraints = [
++            models.UniqueConstraint(fields=["code", "city", "area_name"], name="unique_pincode_area_per_city"),
++        ]
++
++    def __str__(self):
++        return f"{self.code} {self.area_name}".strip()
+diff --git a/locations/serializers.py b/locations/serializers.py
+new file mode 100644
+index 0000000..944fddf
+--- /dev/null
++++ b/locations/serializers.py
+@@ -0,0 +1,144 @@
++"""Plain serializers for the location master: State -> City -> Pincode."""
++from rest_framework import serializers
++
++
++# ---------------------------------------------------------------------------
++# Output
++# ---------------------------------------------------------------------------
++
++class StateSerializer(serializers.Serializer):
++    id = serializers.IntegerField(read_only=True)
++    name = serializers.CharField(read_only=True)
++    code = serializers.CharField(read_only=True)
++    gst_code = serializers.CharField(read_only=True)
++
++
++class CitySerializer(serializers.Serializer):
++    """state = the state's name (kept as text for the apps), plus its id and code."""
++
++    id = serializers.IntegerField(read_only=True)
++    name = serializers.CharField(read_only=True)
++    state = serializers.CharField(source="state.name", read_only=True)
++    state_id = serializers.IntegerField(read_only=True)
++    state_code = serializers.CharField(source="state.code", read_only=True)
++
++
++class PincodeSerializer(serializers.Serializer):
++    id = serializers.IntegerField(read_only=True)
++    pincode = serializers.CharField(source="code", read_only=True)
++    area_name = serializers.CharField(read_only=True)
++    city_id = serializers.IntegerField(read_only=True)
++    city = serializers.CharField(source="city.name", read_only=True)
++    state_id = serializers.IntegerField(source="city.state_id", read_only=True)
++    state = serializers.CharField(source="city.state.name", read_only=True)
++    state_code = serializers.CharField(source="city.state.code", read_only=True)
++
++
++class AdminCitySerializer(CitySerializer):
++    is_active = serializers.BooleanField(read_only=True)
++    created_at = serializers.DateTimeField(read_only=True)
++    updated_at = serializers.DateTimeField(read_only=True)
++
++
++class AdminStateSerializer(StateSerializer):
++    is_active = serializers.BooleanField(read_only=True)
++    created_at = serializers.DateTimeField(read_only=True)
++    updated_at = serializers.DateTimeField(read_only=True)
++
++
++class AdminPincodeSerializer(PincodeSerializer):
++    is_active = serializers.BooleanField(read_only=True)
++    created_at = serializers.DateTimeField(read_only=True)
++    updated_at = serializers.DateTimeField(read_only=True)
++
++
++# ---------------------------------------------------------------------------
++# Input (admin create / update, search, bulk). Update uses partial=True.
++# ---------------------------------------------------------------------------
++
++class CityInputSerializer(serializers.Serializer):
++    name = serializers.CharField(max_length=100)
++    state_id = serializers.IntegerField(min_value=1)
++    is_active = serializers.BooleanField(required=False)
++
++    def validate_name(self, value):
++        return value.strip()
++
++    def validate_state_id(self, value):
++        from .models import State
++
++        if not State.objects.filter(pk=value).exists():
++            raise serializers.ValidationError("State not found.")
++        return value
++
++
++class StateInputSerializer(serializers.Serializer):
++    name = serializers.CharField(max_length=100)
++    code = serializers.CharField(max_length=5)
++    gst_code = serializers.RegexField(r"^[0-9]{2}$", required=False, allow_blank=True,
++                                      error_messages={"invalid": "Use the 2-digit GST state code, e.g. 27."})
++    is_active = serializers.BooleanField(required=False)
++
++    def validate_name(self, value):
++        return value.strip()
++
++    def validate_code(self, value):
++        return value.strip().upper()
++
++
++class PincodeInputSerializer(serializers.Serializer):
++    code = serializers.RegexField(r"^[1-9][0-9]{5}$", error_messages={"invalid": "Enter a valid 6-digit pincode."})
++    city_id = serializers.IntegerField(min_value=1)
++    area_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
++    is_active = serializers.BooleanField(required=False)
++
++    def validate_city_id(self, value):
++        from .models import City
++
++        if not City.objects.filter(pk=value).exists():
++            raise serializers.ValidationError("City not found.")
++        return value
++
++    def validate_area_name(self, value):
++        return value.strip()
++
++
++class CitySearchInputSerializer(serializers.Serializer):
++    """Public dropdown: cities of a state. page_size up to 500 for one-shot dropdowns."""
++
++    state_id = serializers.IntegerField(required=False, min_value=1)
++    search = serializers.CharField(max_length=100, required=False, allow_blank=True)
++    page = serializers.IntegerField(required=False, min_value=1, default=1)
++    page_size = serializers.IntegerField(required=False, min_value=1, max_value=500, default=100)
++
++
++class AdminCitySearchInputSerializer(CitySearchInputSerializer):
++    is_active = serializers.BooleanField(required=False, allow_null=True, default=None)
++
++
++class PincodeLookupInputSerializer(serializers.Serializer):
++    pincode = serializers.RegexField(r"^[1-9][0-9]{5}$", error_messages={"invalid": "Enter a valid 6-digit pincode."})
++
++
++class AdminPincodeSearchInputSerializer(serializers.Serializer):
++    pincode = serializers.CharField(max_length=6, required=False, allow_blank=True)  # full or first digits
++    state_id = serializers.IntegerField(required=False, min_value=1)
++    city_id = serializers.IntegerField(required=False, min_value=1)
++    search = serializers.CharField(max_length=100, required=False, allow_blank=True)  # area name
++    is_active = serializers.BooleanField(required=False, allow_null=True, default=None)
++    page = serializers.IntegerField(required=False, min_value=1, default=1)
++    page_size = serializers.IntegerField(required=False, min_value=1, max_value=100, default=20)
++
++
++class BulkInsertInputSerializer(serializers.Serializer):
++    """JSON bulk insert: {"rows": [{...}, ...], "dry_run": false}. Same columns as the CSV."""
++
++    rows = serializers.ListField(child=serializers.DictField(), allow_empty=False)
++    dry_run = serializers.BooleanField(required=False, default=False)
++
++
++class CsvUploadInputSerializer(serializers.Serializer):
++    """multipart/form-data: file (.csv) + dry_run (optional)."""
++
++    file = serializers.FileField()
++    dry_run = serializers.BooleanField(required=False, default=False)
+diff --git a/events/locations.py b/locations/services.py
+similarity index 100%
+rename from events/locations.py
+rename to locations/services.py
+diff --git a/locations/urls.py b/locations/urls.py
+new file mode 100644
+index 0000000..aee2f8b
+--- /dev/null
++++ b/locations/urls.py
+@@ -0,0 +1,46 @@
++"""
++Location master URLs (states, cities, pincodes). Mounted under /api/v1/ in config/urls.py.
++The paths are the same as before batch 10 (they stay under catalog/).
++
++#A = admin   #S = supplier   #C = customer
++"""
++from django.urls import path
++
++from . import views
++
++urlpatterns = [
++    # ---- Public (#S #C) ----------------------------------------------------
++    path("catalog/cities/", views.CityListAPIView.as_view(), name="catalog-cities"),
++    path("catalog/states/", views.StateListAPIView.as_view(), name="catalog-states"),
++    path("catalog/cities/search/", views.CitySearchAPIView.as_view(), name="catalog-city-search"),
++    path("catalog/pincodes/lookup/", views.PincodeLookupAPIView.as_view(), name="catalog-pincode-lookup"),
++
++    # ---- #A admin (id goes in the JSON body) -------------------------------
++    path("admin/catalog/cities/", views.AdminCityListAPIView.as_view(), name="admin-cities"),
++    path("admin/catalog/cities/create/", views.AdminCityCreateAPIView.as_view(), name="admin-city-create"),
++    path("admin/catalog/cities/detail/", views.AdminCityDetailAPIView.as_view(), name="admin-city-detail"),
++    path("admin/catalog/cities/update/", views.AdminCityUpdateAPIView.as_view(), name="admin-city-update"),
++    path("admin/catalog/cities/delete/", views.AdminCityDeleteAPIView.as_view(), name="admin-city-delete"),
++    path("admin/catalog/cities/search/", views.AdminCitySearchAPIView.as_view(), name="admin-city-search"),
++    path("admin/catalog/cities/bulk-insert/", views.AdminCityBulkInsertAPIView.as_view()),
++    path("admin/catalog/cities/csv-upload/", views.AdminCityCsvUploadAPIView.as_view()),
++    path("admin/catalog/cities/csv-sample/", views.AdminCityCsvSampleAPIView.as_view()),
++
++    path("admin/catalog/states/", views.AdminStateListAPIView.as_view(), name="admin-states"),
++    path("admin/catalog/states/create/", views.AdminStateCreateAPIView.as_view()),
++    path("admin/catalog/states/detail/", views.AdminStateDetailAPIView.as_view()),
++    path("admin/catalog/states/update/", views.AdminStateUpdateAPIView.as_view()),
++    path("admin/catalog/states/delete/", views.AdminStateDeleteAPIView.as_view()),
++    path("admin/catalog/states/bulk-insert/", views.AdminStateBulkInsertAPIView.as_view()),
++    path("admin/catalog/states/csv-upload/", views.AdminStateCsvUploadAPIView.as_view()),
++    path("admin/catalog/states/csv-sample/", views.AdminStateCsvSampleAPIView.as_view()),
++
++    path("admin/catalog/pincodes/search/", views.AdminPincodeSearchAPIView.as_view()),
++    path("admin/catalog/pincodes/create/", views.AdminPincodeCreateAPIView.as_view()),
++    path("admin/catalog/pincodes/detail/", views.AdminPincodeDetailAPIView.as_view()),
++    path("admin/catalog/pincodes/update/", views.AdminPincodeUpdateAPIView.as_view()),
++    path("admin/catalog/pincodes/delete/", views.AdminPincodeDeleteAPIView.as_view()),
++    path("admin/catalog/pincodes/bulk-insert/", views.AdminPincodeBulkInsertAPIView.as_view()),
++    path("admin/catalog/pincodes/csv-upload/", views.AdminPincodeCsvUploadAPIView.as_view()),
++    path("admin/catalog/pincodes/csv-sample/", views.AdminPincodeCsvSampleAPIView.as_view()),
++]
+diff --git a/locations/views.py b/locations/views.py
+new file mode 100644
+index 0000000..5771e66
+--- /dev/null
++++ b/locations/views.py
+@@ -0,0 +1,408 @@
++"""
++Location master APIs: states, cities and pincodes, with bulk insert, CSV upload
++and CSV samples. Moved here from the events app in batch 10; the URLs did not change.
++
++#A = admin   #S = supplier   #C = customer
++
++Public lists show only active items. Admin APIs show everything and can
++add / edit / delete. Ids are never in the URL; they go in the JSON body. An item
++that is already used by other records cannot be deleted; set is_active=false instead.
++"""
++from django.db.models import Q
++from rest_framework import serializers, status
++from rest_framework.permissions import AllowAny
++from rest_framework.response import Response
++from rest_framework.views import APIView
++
++from adminpanel.services import log_action
++from common.admin_crud import (
++    CatalogAdminCreateAPIView,
++    CatalogAdminDeleteAPIView,
++    CatalogAdminDetailAPIView,
++    CatalogAdminListAPIView,
++    CatalogAdminUpdateAPIView,
++    page_response,
++)
++from common.permissions import IsAdmin
++
++from . import services
++from .models import City, Pincode, State
++from .serializers import (
++    AdminCitySearchInputSerializer,
++    AdminCitySerializer,
++    AdminPincodeSearchInputSerializer,
++    AdminPincodeSerializer,
++    AdminStateSerializer,
++    BulkInsertInputSerializer,
++    CityInputSerializer,
++    CitySearchInputSerializer,
++    CitySerializer,
++    CsvUploadInputSerializer,
++    PincodeInputSerializer,
++    PincodeLookupInputSerializer,
++    PincodeSerializer,
++    StateInputSerializer,
++    StateSerializer,
++)
++
++
++# ===========================================================================
++# Public dropdowns  (#S #C, also used by the admin panel)
++# ===========================================================================
++
++class CityListAPIView(APIView):
++    """#S #C  GET /api/v1/catalog/cities/  -> active cities."""
++
++    authentication_classes = []
++    permission_classes = [AllowAny]
++
++    def get(self, request):
++        cities = City.objects.filter(is_active=True, state__is_active=True).select_related("state")
++        return Response(CitySerializer(cities, many=True).data)
++
++
++class StateListAPIView(APIView):
++    """#S #C  GET /api/v1/catalog/states/  -> active states (first dropdown)."""
++
++    authentication_classes = []
++    permission_classes = [AllowAny]
++
++    def get(self, request):
++        return Response(StateSerializer(State.objects.filter(is_active=True), many=True).data)
++
++
++class CitySearchAPIView(APIView):
++    """
++    #S #C  POST /api/v1/catalog/cities/search/  {"state_id", "search", "page", "page_size" (max 500)}
++    Second dropdown: active cities of the chosen state, A-Z.
++    """
++
++    authentication_classes = []
++    permission_classes = [AllowAny]
++
++    def post(self, request):
++        serializer = CitySearchInputSerializer(data=request.data)
++        serializer.is_valid(raise_exception=True)
++        filters = serializer.validated_data
++        cities = City.objects.filter(is_active=True, state__is_active=True).select_related("state")
++        if filters.get("state_id"):
++            cities = cities.filter(state_id=filters["state_id"])
++        if filters.get("search"):
++            cities = cities.filter(name__icontains=filters["search"].strip())
++        return page_response(cities, CitySerializer, filters)
++
++
++class PincodeLookupAPIView(APIView):
++    """
++    #S #C  POST /api/v1/catalog/pincodes/lookup/  {"pincode": "411045"}
++    -> {"pincode", "found", "results": [{"area_name", "city_id", "city", "state_id", "state", "state_code"}]}
++    Fill city + state on forms when the user types a pincode. found=false is not an error.
++    """
++
++    authentication_classes = []
++    permission_classes = [AllowAny]
++
++    def post(self, request):
++        serializer = PincodeLookupInputSerializer(data=request.data)
++        serializer.is_valid(raise_exception=True)
++        pincode = serializer.validated_data["pincode"]
++        results = PincodeSerializer(services.lookup_pincode(pincode), many=True).data
++        return Response({"pincode": pincode, "found": bool(results), "results": results})
++
++
++# ===========================================================================
++# Admin management  (#A) - same 5 APIs per item (see common/admin_crud.py)
++# ===========================================================================
++
++# ---- States (unique name and code) ----------------------------------------
++
++class StateAdminMixin:
++    model = State
++    output_serializer = AdminStateSerializer
++    input_serializer = StateInputSerializer
++    log_name = "state"
++
++    def is_duplicate(self, values, exclude_id=None):
++        duplicates = State.objects.filter(Q(name__iexact=values["name"]) | Q(code__iexact=values["code"]))
++        if exclude_id:
++            duplicates = duplicates.exclude(pk=exclude_id)
++        return duplicates.exists()
++
++    def check_duplicate(self, values, exclude_id=None):
++        if self.is_duplicate(values, exclude_id):
++            raise serializers.ValidationError({"name": ["A state with this name or code already exists."]})
++
++    def current_values(self, item):
++        return {"name": item.name, "code": item.code}
++
++
++class AdminStateListAPIView(StateAdminMixin, CatalogAdminListAPIView):
++    """#A  GET  /api/v1/admin/catalog/states/"""
++
++
++class AdminStateCreateAPIView(StateAdminMixin, CatalogAdminCreateAPIView):
++    """#A  POST /api/v1/admin/catalog/states/create/   {"name", "code", "gst_code", "is_active"}"""
++
++
++class AdminStateDetailAPIView(StateAdminMixin, CatalogAdminDetailAPIView):
++    """#A  POST /api/v1/admin/catalog/states/detail/   {"id"}"""
++
++
++class AdminStateUpdateAPIView(StateAdminMixin, CatalogAdminUpdateAPIView):
++    """#A  POST /api/v1/admin/catalog/states/update/   {"id", ...}"""
++
++
++class AdminStateDeleteAPIView(StateAdminMixin, CatalogAdminDeleteAPIView):
++    """#A  POST /api/v1/admin/catalog/states/delete/   {"id"}  (409 while it has cities)"""
++
++
++# ---- Cities (unique by name + state) --------------------------------------
++
++class CityAdminMixin:
++    model = City
++    output_serializer = AdminCitySerializer
++    input_serializer = CityInputSerializer
++    log_name = "city"
++
++    def is_duplicate(self, values, exclude_id=None):
++        duplicates = City.objects.filter(name__iexact=values["name"], state_id=values["state_id"])
++        if exclude_id:
++            duplicates = duplicates.exclude(pk=exclude_id)
++        return duplicates.exists()
++
++    def check_duplicate(self, values, exclude_id=None):
++        if self.is_duplicate(values, exclude_id):
++            raise serializers.ValidationError({"name": ["This city already exists in this state."]})
++
++    def current_values(self, item):
++        return {"name": item.name, "state_id": item.state_id}
++
++
++class AdminCityListAPIView(CityAdminMixin, CatalogAdminListAPIView):
++    """#A  GET  /api/v1/admin/catalog/cities/   (all; use search/ for big lists)"""
++
++    def get(self, request):
++        return Response(AdminCitySerializer(City.objects.select_related("state"), many=True).data)
++
++
++class AdminCityCreateAPIView(CityAdminMixin, CatalogAdminCreateAPIView):
++    """#A  POST /api/v1/admin/catalog/cities/create/   {"name", "state_id", "is_active"}"""
++
++
++class AdminCityDetailAPIView(CityAdminMixin, CatalogAdminDetailAPIView):
++    """#A  POST /api/v1/admin/catalog/cities/detail/   {"id"}"""
++
++
++class AdminCityUpdateAPIView(CityAdminMixin, CatalogAdminUpdateAPIView):
++    """#A  POST /api/v1/admin/catalog/cities/update/   {"id", ...}"""
++
++
++class AdminCityDeleteAPIView(CityAdminMixin, CatalogAdminDeleteAPIView):
++    """#A  POST /api/v1/admin/catalog/cities/delete/   {"id"}"""
++
++
++class AdminCitySearchAPIView(APIView):
++    """#A  POST /api/v1/admin/catalog/cities/search/  {"state_id", "search", "is_active", "page", "page_size"}"""
++
++    permission_classes = [IsAdmin]
++
++    def post(self, request):
++        serializer = AdminCitySearchInputSerializer(data=request.data)
++        serializer.is_valid(raise_exception=True)
++        filters = serializer.validated_data
++        cities = City.objects.select_related("state")
++        if filters.get("state_id"):
++            cities = cities.filter(state_id=filters["state_id"])
++        if filters.get("search"):
++            cities = cities.filter(name__icontains=filters["search"].strip())
++        if filters["is_active"] is not None:
++            cities = cities.filter(is_active=filters["is_active"])
++        return page_response(cities, AdminCitySerializer, filters)
++
++
++# ---- Pincodes (unique by pincode + city + area) ---------------------------
++
++class PincodeAdminMixin:
++    model = Pincode
++    output_serializer = AdminPincodeSerializer
++    input_serializer = PincodeInputSerializer
++    log_name = "pincode"
++
++    def is_duplicate(self, values, exclude_id=None):
++        duplicates = Pincode.objects.filter(
++            code=values["code"], city_id=values["city_id"], area_name__iexact=values.get("area_name", "")
++        )
++        if exclude_id:
++            duplicates = duplicates.exclude(pk=exclude_id)
++        return duplicates.exists()
++
++    def check_duplicate(self, values, exclude_id=None):
++        if self.is_duplicate(values, exclude_id):
++            raise serializers.ValidationError({"code": ["This pincode and area already exist in this city."]})
++
++    def current_values(self, item):
++        return {"code": item.code, "city_id": item.city_id, "area_name": item.area_name}
++
++
++class AdminPincodeCreateAPIView(PincodeAdminMixin, CatalogAdminCreateAPIView):
++    """#A  POST /api/v1/admin/catalog/pincodes/create/   {"code", "city_id", "area_name", "is_active"}"""
++
++
++class AdminPincodeDetailAPIView(PincodeAdminMixin, CatalogAdminDetailAPIView):
++    """#A  POST /api/v1/admin/catalog/pincodes/detail/   {"id"}"""
++
++
++class AdminPincodeUpdateAPIView(PincodeAdminMixin, CatalogAdminUpdateAPIView):
++    """#A  POST /api/v1/admin/catalog/pincodes/update/   {"id", ...}"""
++
++
++class AdminPincodeDeleteAPIView(PincodeAdminMixin, CatalogAdminDeleteAPIView):
++    """#A  POST /api/v1/admin/catalog/pincodes/delete/   {"id"}"""
++
++
++class AdminPincodeSearchAPIView(APIView):
++    """
++    #A  POST /api/v1/admin/catalog/pincodes/search/
++        {"pincode" (full or first digits), "state_id", "city_id", "search" (area), "is_active", "page", "page_size"}
++    """
++
++    permission_classes = [IsAdmin]
++
++    def post(self, request):
++        serializer = AdminPincodeSearchInputSerializer(data=request.data)
++        serializer.is_valid(raise_exception=True)
++        filters = serializer.validated_data
++        pincodes = Pincode.objects.select_related("city__state")
++        if filters.get("pincode"):
++            pincodes = pincodes.filter(code__startswith=filters["pincode"].strip())
++        if filters.get("state_id"):
++            pincodes = pincodes.filter(city__state_id=filters["state_id"])
++        if filters.get("city_id"):
++            pincodes = pincodes.filter(city_id=filters["city_id"])
++        if filters.get("search"):
++            pincodes = pincodes.filter(area_name__icontains=filters["search"].strip())
++        if filters["is_active"] is not None:
++            pincodes = pincodes.filter(is_active=filters["is_active"])
++        return page_response(pincodes, AdminPincodeSerializer, filters)
++
++
++# ===========================================================================
++# Bulk insert, CSV upload, CSV sample  (#A)  - for states, cities and pincodes
++#
++#   POST .../bulk-insert/  JSON {"rows": [{...}], "dry_run": false}
++#   POST .../csv-upload/   multipart: file (.csv) + dry_run
++#   GET  .../csv-sample/   a CSV with the right columns and 2 example rows
++#
++# Rows are added or updated. All rows are checked first: if any has an error,
++# nothing is saved and the answer (400) lists every error with its row number.
++# Order for a new setup: states -> cities -> pincodes.
++# ===========================================================================
++
++class BulkBase(APIView):
++    permission_classes = [IsAdmin]
++    throttle_scope = "uploads"
++    kind = ""  # "states" | "cities" | "pincodes"
++
++    def run(self, request, rows, dry_run, source):
++        try:
++            result = services.BULK[self.kind](rows, dry_run=dry_run)
++        except services.BulkErrors as problem:
++            return Response(
++                {
++                    "message": f"{len(problem.errors)} row(s) have errors. Nothing was saved.",
++                    "errors": {"rows": problem.errors},
++                },
++                status=status.HTTP_400_BAD_REQUEST,
++            )
++        if not dry_run:
++            log_action(
++                request, action=f"{self.kind}.bulk", target=None,
++                after={"source": source, "created": result["created"], "updated": result["updated"]},
++            )
++        return Response(result, status=status.HTTP_200_OK if dry_run else status.HTTP_201_CREATED)
++
++
++class BulkInsertAPIView(BulkBase):
++    def post(self, request):
++        serializer = BulkInsertInputSerializer(data=request.data)
++        serializer.is_valid(raise_exception=True)
++        data = serializer.validated_data
++        rows = [{str(key).strip().lower(): value for key, value in row.items()} for row in data["rows"]]
++        return self.run(request, rows, data["dry_run"], "json")
++
++
++class CsvUploadAPIView(BulkBase):
++    def post(self, request):
++        serializer = CsvUploadInputSerializer(data=request.data)
++        serializer.is_valid(raise_exception=True)
++        data = serializer.validated_data
++        rows = services.read_csv(data["file"])
++        return self.run(request, rows, data["dry_run"], "csv")
++
++
++class CsvSampleAPIView(APIView):
++    permission_classes = [IsAdmin]
++    kind = ""
++
++    def get(self, request):
++        from adminpanel.exports import csv_response
++
++        header, rows = services.SAMPLES[self.kind]
++        return csv_response(f"{self.kind}-sample", header, rows)
++
++
++class AdminStateBulkInsertAPIView(BulkInsertAPIView):
++    """#A  POST /api/v1/admin/catalog/states/bulk-insert/  {"rows": [{"name", "code", "gst_code", "is_active"}]}"""
++
++    kind = "states"
++
++
++class AdminStateCsvUploadAPIView(CsvUploadAPIView):
++    """#A  POST /api/v1/admin/catalog/states/csv-upload/  file: name,code,gst_code,is_active"""
++
++    kind = "states"
++
++
++class AdminStateCsvSampleAPIView(CsvSampleAPIView):
++    """#A  GET /api/v1/admin/catalog/states/csv-sample/"""
++
++    kind = "states"
++
++
++class AdminCityBulkInsertAPIView(BulkInsertAPIView):
++    """#A  POST /api/v1/admin/catalog/cities/bulk-insert/  {"rows": [{"name", "state_code", "is_active"}]}"""
++
++    kind = "cities"
++
++
++class AdminCityCsvUploadAPIView(CsvUploadAPIView):
++    """#A  POST /api/v1/admin/catalog/cities/csv-upload/  file: name,state_code,is_active"""
++
++    kind = "cities"
++
++
++class AdminCityCsvSampleAPIView(CsvSampleAPIView):
++    """#A  GET /api/v1/admin/catalog/cities/csv-sample/"""
++
++    kind = "cities"
++
++
++class AdminPincodeBulkInsertAPIView(BulkInsertAPIView):
++    """
++    #A  POST /api/v1/admin/catalog/pincodes/bulk-insert/
++        {"rows": [{"pincode", "area_name", "city", "state_code", "is_active"}]}
++    """
++
++    kind = "pincodes"
++
++
++class AdminPincodeCsvUploadAPIView(CsvUploadAPIView):
++    """#A  POST /api/v1/admin/catalog/pincodes/csv-upload/  file: pincode,area_name,city,state_code,is_active"""
++
++    kind = "pincodes"
++
++
++class AdminPincodeCsvSampleAPIView(CsvSampleAPIView):
++    """#A  GET /api/v1/admin/catalog/pincodes/csv-sample/"""
++
++    kind = "pincodes"
+diff --git a/notifications/ui_instructions/customer.txt b/notifications/ui_instructions/customer.txt
+index 59b9966..0592806 100644
+--- a/notifications/ui_instructions/customer.txt
++++ b/notifications/ui_instructions/customer.txt
+@@ -7,6 +7,9 @@ Send: Authorization: Bearer <access token>  (customer account)
+ PURPOSE
+   The bell icon. Every notification is stored here; some are also emailed and
+   pushed to the phone. Customers get updates about their event requests.
++  Batch 10: a supplier account sees ALL its notifications (customer and supplier
++  kinds) under both customer/notifications/... and supplier/notifications/...;
++  filter by "kind" in the app if a view should only show its own.
+ 
+   Kinds a customer gets:
+     request.status     our team moved the request (data: request_id, status)
+diff --git a/reviews/services.py b/reviews/services.py
+index ad4568b..6c660e4 100644
+--- a/reviews/services.py
++++ b/reviews/services.py
+@@ -90,6 +90,7 @@ def create_review(customer, *, connection_id, rating, comment, delivered):
+             request=event_request,
+             review=review,
+             priority=Ticket.Priority.HIGH,
++            role="CUSTOMER",  # a review is always written from the customer side
+         )
+ 
+     notify(
+diff --git a/scripts/test_all.py b/scripts/test_all.py
+index 01ceb18..7d70628 100644
+--- a/scripts/test_all.py
++++ b/scripts/test_all.py
+@@ -11,7 +11,7 @@ import sys
+ from pathlib import Path
+ 
+ SCRIPTS = Path(__file__).resolve().parent
+-BATCHES = [1, 2, 3, 4, 5, 6, 7, 8, 9]
++BATCHES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+ 
+ 
+ def main():
+diff --git a/scripts/test_batch_1.py b/scripts/test_batch_1.py
+index 3ba2bda..83cb8d3 100644
+--- a/scripts/test_batch_1.py
++++ b/scripts/test_batch_1.py
+@@ -39,7 +39,8 @@ from accounts.models import CustomerProfile, OTPChallenge, SupplierDocument, Sup
+ from adminpanel.models import AuditLog  # noqa: E402
+ from accounts.services import detect_file_type  # noqa: E402
+ from common.storage.s3 import S3Storage, file_url  # noqa: E402
+-from events.models import Category, City, EventType, State  # noqa: E402
++from events.models import Category, EventType  # noqa: E402
++from locations.models import City, State  # noqa: E402
+ 
+ PASSWORD = "Str0ng!Passw0rd"
+ API = "/api/v1"
+@@ -117,7 +118,7 @@ class CommonTests(BaseTest):
+         self.assertEqual(response.data, {"status": "ok", "database": "ok"})
+ 
+     def test_error_format_has_message_and_errors(self):
+-        response = self.client.post(f"{API}/auth/register/customer/", {}, format="json")
++        response = self.client.post(f"{API}/auth/register/", {}, format="json")
+         self.assertEqual(response.status_code, 400)
+         self.assertIn("message", response.data)
+         self.assertIn("email", response.data["errors"])
+@@ -185,7 +186,7 @@ class CommonTests(BaseTest):
+ class RegistrationTests(BaseTest):
+     def test_customer_can_register_and_gets_profile(self):
+         response = self.client.post(
+-            f"{API}/auth/register/customer/",
++            f"{API}/auth/register/",
+             {"email": "  Ravi@Test.com ", "password": PASSWORD, "phone": "+919876543210", "full_name": "Ravi"},
+             format="json",
+         )
+@@ -196,31 +197,32 @@ class RegistrationTests(BaseTest):
+         user = User.objects.get(email="ravi@test.com")
+         self.assertEqual(CustomerProfile.objects.get(user=user).full_name, "Ravi")
+ 
+-    def test_supplier_can_register(self):
++    def test_register_always_makes_a_customer(self):
++        # Batch 10: one sign-up. A "role" sent by the app is ignored; suppliers apply later.
+         response = self.client.post(
+-            f"{API}/auth/register/supplier/", {"email": "sup@test.com", "password": PASSWORD}, format="json"
++            f"{API}/auth/register/", {"email": "sup@test.com", "password": PASSWORD, "role": "SUPPLIER"}, format="json"
+         )
+         self.assertEqual(response.status_code, 201, response.data)
+-        self.assertEqual(response.data["role"], "SUPPLIER")
++        self.assertEqual(response.data["role"], "CUSTOMER")
+ 
+     def test_duplicate_email_is_rejected(self):
+         make_user("dup@test.com")
+         response = self.client.post(
+-            f"{API}/auth/register/customer/", {"email": "DUP@test.com", "password": PASSWORD}, format="json"
++            f"{API}/auth/register/", {"email": "DUP@test.com", "password": PASSWORD}, format="json"
+         )
+         self.assertEqual(response.status_code, 400)
+         self.assertIn("email", response.data["errors"])
+ 
+     def test_weak_password_is_rejected(self):
+         response = self.client.post(
+-            f"{API}/auth/register/customer/", {"email": "weak@test.com", "password": "12345678"}, format="json"
++            f"{API}/auth/register/", {"email": "weak@test.com", "password": "12345678"}, format="json"
+         )
+         self.assertEqual(response.status_code, 400)
+         self.assertIn("password", response.data["errors"])
+ 
+     def test_bad_phone_is_rejected(self):
+         response = self.client.post(
+-            f"{API}/auth/register/customer/",
++            f"{API}/auth/register/",
+             {"email": "p@test.com", "password": PASSWORD, "phone": "abc"},
+             format="json",
+         )
+@@ -229,7 +231,7 @@ class RegistrationTests(BaseTest):
+ 
+     def test_role_cannot_be_chosen_by_the_app(self):
+         response = self.client.post(
+-            f"{API}/auth/register/customer/",
++            f"{API}/auth/register/",
+             {"email": "hacker@test.com", "password": PASSWORD, "role": "ADMIN"},
+             format="json",
+         )
+@@ -438,9 +440,10 @@ class RolePermissionTests(BaseTest):
+         self.supplier = client_for(make_user("s@test.com", role=User.Role.SUPPLIER))
+         self.admin = client_for(make_admin())
+ 
+-    def test_customer_profile_is_customer_only(self):
++    def test_customer_profile_is_for_customers_and_suppliers(self):
++        # Batch 10: a supplier is also a customer, so the customer side is open to them.
+         self.assertEqual(self.customer.get(f"{API}/customer/profile/").status_code, 200)
+-        self.assertEqual(self.supplier.get(f"{API}/customer/profile/").status_code, 403)
++        self.assertEqual(self.supplier.get(f"{API}/customer/profile/").status_code, 200)
+         self.assertEqual(self.admin.get(f"{API}/customer/profile/").status_code, 403)
+ 
+     def test_supplier_profile_is_supplier_only(self):
+diff --git a/scripts/test_batch_10.py b/scripts/test_batch_10.py
+new file mode 100644
+index 0000000..326020f
+--- /dev/null
++++ b/scripts/test_batch_10.py
+@@ -0,0 +1,393 @@
++"""
++Batch 10 tests: one sign-up for everyone + locations app
++  1. auth/register/ makes a customer (with a customer profile); the old role URLs are gone
++  2. a customer applies as a supplier (POST supplier/profile/): account becomes
++     SUPPLIER, gets new tokens, keeps the customer side; admins are told
++  3. a supplier uses the customer APIs (profile, requests, notifications, support)
++  4. support tickets are kept apart by side (customer view / supplier view)
++  5. a supplier never gets a lead for their own event request
++  6. the location master lives in the locations app; same tables, same URLs
++
++Run from the project folder (where manage.py is):
++
++    python scripts/test_batch_10.py
++
++To run every batch one after another:   python scripts/test_all.py
++"""
++import os
++import sys
++import tempfile
++import unittest
++from datetime import timedelta
++from decimal import Decimal
++from pathlib import Path
++
++BASE_DIR = Path(__file__).resolve().parent.parent
++sys.path.insert(0, str(BASE_DIR))
++os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
++
++import django  # noqa: E402
++
++django.setup()
++
++from django.apps import apps  # noqa: E402
++from django.core.cache import cache  # noqa: E402
++from django.test import TestCase, override_settings  # noqa: E402
++from django.utils import timezone  # noqa: E402
++from rest_framework.test import APIClient  # noqa: E402
++from rest_framework_simplejwt.tokens import AccessToken  # noqa: E402
++
++from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
++from event_requests.models import EventRequest, Lead  # noqa: E402
++from events.models import Category, EventType  # noqa: E402
++from listings.models import Listing  # noqa: E402
++from locations.models import City, Pincode, State  # noqa: E402
++from notifications.models import Notification  # noqa: E402
++from subscriptions.models import SubscriptionPlan, SupplierSubscription  # noqa: E402
++from subscriptions.services import activate_subscription  # noqa: E402
++from support.models import Ticket  # noqa: E402
++
++API = "/api/v1"
++PASSWORD = "Str0ng!Passw0rd"
++
++TEST_MEDIA_ROOT = tempfile.mkdtemp(prefix="event_test_media_")
++LOCAL_STORAGE = {
++    "default": {
++        "BACKEND": "django.core.files.storage.FileSystemStorage",
++        "OPTIONS": {"location": TEST_MEDIA_ROOT, "base_url": "/media/", "allow_overwrite": True},
++    },
++    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
++}
++
++
++def make_user(email, role=User.Role.CUSTOMER, **extra):
++    return User.objects.create_user(email=email, password=PASSWORD, role=role, **extra)
++
++
++def client_for(user):
++    client = APIClient()
++    response = client.post(f"{API}/auth/login/", {"email": user.email, "password": PASSWORD}, format="json")
++    assert response.status_code == 200, response.data
++    client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
++    return client
++
++
++def future(days=30):
++    return (timezone.localdate() + timedelta(days=days)).isoformat()
++
++
++@override_settings(STORAGES=LOCAL_STORAGE, MEDIA_ROOT=TEST_MEDIA_ROOT, REGISTER_OTP_REQUIRED=False)
++class BaseTest(TestCase):
++    def setUp(self):
++        cache.clear()
++        self.state = State.objects.create(name="Maharashtra", code="MH", gst_code="27")
++        self.pune = City.objects.create(name="Pune", state=self.state)
++        self.photography = Category.objects.create(name="Photography")
++        self.marriage = EventType.objects.create(name="Marriage")
++        self.admin_user = User.objects.create_superuser(email="admin@test.com", password=PASSWORD)
++        self.admin = client_for(self.admin_user)
++
++    def register(self, email, url="auth/register/", **extra):
++        body = {"email": email, "password": PASSWORD, **extra}
++        return APIClient().post(f"{API}/{url}", body, format="json")
++
++    def apply(self, client, **overrides):
++        body = {"business_name": "Shree Photo", "city_id": self.pune.id, "pincode": "411045", **overrides}
++        return client.post(f"{API}/supplier/profile/", body, format="json")
++
++    def approved_supplier_with_listing(self, client, user):
++        """Apply, then admin approves, a plan runs and one live listing serves Pune."""
++        self.assertEqual(self.apply(client).status_code, 201)
++        profile = SupplierProfile.objects.get(user=user)
++        profile.approval_status = SupplierProfile.ApprovalStatus.APPROVED
++        profile.save()
++        plan = SubscriptionPlan.objects.create(name=f"Plan {user.pk}", duration_months=1,
++                                               price=Decimal("499.00"), max_active_listings=5)
++        activate_subscription(supplier=profile, plan=plan, source=SupplierSubscription.Source.MANUAL)
++        listing = Listing.objects.create(supplier=profile, category=self.photography, title="Wedding Photos",
++                                         price=Decimal("25000.00"), status=Listing.Status.APPROVED)
++        listing.cities.set([self.pune])
++        return profile, listing
++
++    def submitted_request(self, client, **item_extra):
++        created = client.post(f"{API}/customer/requests/create/", {
++            "event_type_id": self.marriage.id, "event_date": future(), "city_id": self.pune.id,
++            "venue": "Lawns", "venue_pincode": "411045", "guest_count": 100,
++        }, format="json")
++        assert created.status_code == 201, created.data
++        added = client.post(f"{API}/customer/requests/items/add/",
++                            {"request_id": created.data["id"], "category_id": self.photography.id, **item_extra},
++                            format="json")
++        if added.status_code != 201:
++            return created.data["id"], None, added
++        submit = client.post(f"{API}/customer/requests/submit/", {"id": created.data["id"]}, format="json")
++        assert submit.status_code == 200, submit.data
++        return created.data["id"], added.data["items"][0]["id"], added
++
++
++# ===========================================================================
++# 1. One sign-up
++# ===========================================================================
++
++class RegisterTests(BaseTest):
++    def test_register_makes_a_customer_with_a_profile(self):
++        response = self.register("asha@test.com", full_name="Asha Patil")
++        self.assertEqual(response.status_code, 201, response.data)
++        self.assertEqual(response.data["role"], "CUSTOMER")
++        self.assertTrue(response.data["is_customer"])
++        self.assertFalse(response.data["is_supplier"])
++        self.assertIsNone(response.data["supplier_status"])
++        self.assertEqual(CustomerProfile.objects.get(user__email="asha@test.com").full_name, "Asha Patil")
++
++    def test_old_register_urls_are_gone(self):
++        for url in ("auth/register/customer/", "auth/register/supplier/"):
++            self.assertEqual(self.register("old@test.com", url=url).status_code, 404)
++
++    def test_login_answer_has_the_new_flags(self):
++        self.register("asha@test.com")
++        response = APIClient().post(f"{API}/auth/login/", {"email": "asha@test.com", "password": PASSWORD},
++                                    format="json")
++        self.assertEqual(response.status_code, 200)
++        for key in ("is_customer", "is_supplier", "supplier_status"):
++            self.assertIn(key, response.data["user"])
++
++
++# ===========================================================================
++# 2. Apply as a supplier
++# ===========================================================================
++
++class ApplyTests(BaseTest):
++    def setUp(self):
++        super().setUp()
++        self.user = make_user("asha@test.com")
++        CustomerProfile.objects.create(user=self.user, full_name="Asha")
++        self.client_ = client_for(self.user)
++
++    def test_customer_cannot_use_supplier_apis_before_applying(self):
++        self.assertEqual(self.client_.get(f"{API}/supplier/profile/").status_code, 403)
++        self.assertEqual(self.client_.post(f"{API}/supplier/listings/search/", {}, format="json").status_code, 403)
++
++    def test_apply_labels_the_account_supplier(self):
++        response = self.apply(self.client_)
++        self.assertEqual(response.status_code, 201, response.data)
++        self.assertEqual(response.data["approval_status"], "PENDING")
++        self.assertEqual(response.data["user"]["role"], "SUPPLIER")
++        self.assertEqual(response.data["user"]["supplier_status"], "PENDING")
++        self.user.refresh_from_db()
++        self.assertEqual(self.user.role, User.Role.SUPPLIER)
++        # The customer profile stays.
++        self.assertTrue(CustomerProfile.objects.filter(user=self.user, full_name="Asha").exists())
++
++    def test_apply_gives_new_tokens_with_the_new_role(self):
++        response = self.apply(self.client_)
++        tokens = response.data["tokens"]
++        self.assertEqual(AccessToken(tokens["access"]).get("user_id"), str(self.user.pk))
++        fresh = APIClient()
++        fresh.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
++        self.assertEqual(fresh.get(f"{API}/supplier/profile/").status_code, 200)
++
++    def test_old_token_works_on_supplier_apis_after_applying(self):
++        # Permissions read the role from the database, not from the token.
++        self.apply(self.client_)
++        self.assertEqual(self.client_.get(f"{API}/supplier/profile/").status_code, 200)
++        self.assertEqual(self.client_.get(f"{API}/supplier/kyc-documents/").status_code, 200)
++
++    def test_apply_twice_is_refused(self):
++        self.assertEqual(self.apply(self.client_).status_code, 201)
++        self.assertEqual(self.apply(self.client_).status_code, 409)
++
++    def test_apply_checks_the_form(self):
++        response = self.client_.post(f"{API}/supplier/profile/", {"business_name": "X"}, format="json")
++        self.assertEqual(response.status_code, 400)
++        self.user.refresh_from_db()
++        self.assertEqual(self.user.role, User.Role.CUSTOMER)
++
++    def test_admins_are_told(self):
++        self.apply(self.client_)
++        self.assertTrue(Notification.objects.filter(user=self.admin_user, kind="supplier.applied").exists())
++
++    def test_admin_cannot_apply(self):
++        response = self.apply(self.admin)
++        self.assertEqual(response.status_code, 403)
++
++    def test_me_shows_supplier_status(self):
++        self.apply(self.client_)
++        me = self.client_.get(f"{API}/auth/me/")
++        self.assertEqual(me.data["supplier_status"], "PENDING")
++        self.assertTrue(me.data["is_customer"])
++        self.assertTrue(me.data["is_supplier"])
++
++
++# ===========================================================================
++# 3 + 4. A supplier on the customer side
++# ===========================================================================
++
++class SupplierAsCustomerTests(BaseTest):
++    def setUp(self):
++        super().setUp()
++        self.user = make_user("asha@test.com")
++        CustomerProfile.objects.create(user=self.user)
++        self.api = client_for(self.user)
++        self.profile, self.listing = self.approved_supplier_with_listing(self.api, self.user)
++
++    def test_supplier_uses_customer_profile(self):
++        self.assertEqual(self.api.get(f"{API}/customer/profile/").status_code, 200)
++        response = self.api.patch(f"{API}/customer/profile/", {"full_name": "Asha P"}, format="json")
++        self.assertEqual(response.status_code, 200)
++        self.assertEqual(response.data["full_name"], "Asha P")
++
++    def test_supplier_creates_and_submits_a_request(self):
++        request_id, item_id, _ = self.submitted_request(self.api)
++        self.assertIsNotNone(item_id)
++        self.assertEqual(EventRequest.objects.get(pk=request_id).customer, self.user)
++        mine = self.api.post(f"{API}/customer/requests/search/", {}, format="json")
++        self.assertEqual(mine.data["count"], 1)
++
++    def test_supplier_uses_both_notification_prefixes(self):
++        self.assertEqual(self.api.post(f"{API}/customer/notifications/search/", {}, format="json").status_code, 200)
++        self.assertEqual(self.api.post(f"{API}/supplier/notifications/search/", {}, format="json").status_code, 200)
++
++    def test_support_tickets_stay_on_their_side(self):
++        body = {"subject": "Help", "category": Ticket.Category.OTHER, "message": "Hi"}
++        as_customer = self.api.post(f"{API}/customer/support/tickets/create/", body, format="json")
++        self.assertEqual(as_customer.status_code, 201, as_customer.data)
++        as_supplier = self.api.post(f"{API}/supplier/support/tickets/create/", body, format="json")
++        self.assertEqual(as_supplier.status_code, 201, as_supplier.data)
++        self.assertEqual(Ticket.objects.get(pk=as_customer.data["id"]).role, "CUSTOMER")
++        self.assertEqual(Ticket.objects.get(pk=as_supplier.data["id"]).role, "SUPPLIER")
++
++        customer_list = self.api.post(f"{API}/customer/support/tickets/search/", {}, format="json")
++        self.assertEqual([t["id"] for t in customer_list.data["results"]], [as_customer.data["id"]])
++        supplier_list = self.api.post(f"{API}/supplier/support/tickets/search/", {}, format="json")
++        self.assertEqual([t["id"] for t in supplier_list.data["results"]], [as_supplier.data["id"]])
++        # A ticket from one side is not found from the other side.
++        other = self.api.post(f"{API}/supplier/support/tickets/detail/", {"id": as_customer.data["id"]},
++                              format="json")
++        self.assertEqual(other.status_code, 404)
++
++    def test_customer_ticket_about_own_request(self):
++        request_id, _, _ = self.submitted_request(self.api)
++        body = {"subject": "About my event", "category": Ticket.Category.OTHER, "message": "Hi",
++                "request_id": request_id}
++        response = self.api.post(f"{API}/customer/support/tickets/create/", body, format="json")
++        self.assertEqual(response.status_code, 201, response.data)
++
++    def test_rejected_or_blocked_supplier_keeps_customer_side(self):
++        self.profile.approval_status = SupplierProfile.ApprovalStatus.BLOCKED
++        self.profile.save()
++        self.assertEqual(self.api.post(f"{API}/customer/requests/search/", {}, format="json").status_code, 200)
++
++
++# ===========================================================================
++# 5. No leads for your own request
++# ===========================================================================
++
++class OwnRequestTests(BaseTest):
++    def setUp(self):
++        super().setUp()
++        self.user = make_user("asha@test.com")
++        CustomerProfile.objects.create(user=self.user)
++        self.api = client_for(self.user)
++        self.profile, self.listing = self.approved_supplier_with_listing(self.api, self.user)
++
++        other = make_user("other@test.com")
++        CustomerProfile.objects.create(user=other)
++        self.other_api = client_for(other)
++        self.other_profile, self.other_listing = self.approved_supplier_with_listing(self.other_api, other)
++
++    def test_cannot_pick_own_listing_as_preferred(self):
++        _, item_id, added = self.submitted_request(self.api, preferred_listing_id=self.listing.id)
++        self.assertIsNone(item_id)
++        self.assertEqual(added.status_code, 400)
++        self.assertIn("preferred_listing_id", added.data["errors"])
++
++    def test_can_pick_someone_elses_listing(self):
++        _, item_id, added = self.submitted_request(self.api, preferred_listing_id=self.other_listing.id)
++        self.assertEqual(added.status_code, 201, added.data)
++
++    def test_own_listing_not_suggested(self):
++        _, item_id, _ = self.submitted_request(self.api)
++        response = self.admin.post(f"{API}/admin/requests/suggest-suppliers/", {"item_id": item_id}, format="json")
++        self.assertEqual(response.status_code, 200)
++        ids = [row["listing_id"] for row in response.data]
++        self.assertIn(self.other_listing.id, ids)
++        self.assertNotIn(self.listing.id, ids)
++
++    def test_admin_cannot_send_lead_to_own_listing(self):
++        _, item_id, _ = self.submitted_request(self.api)
++        response = self.admin.post(f"{API}/admin/requests/send-to-suppliers/",
++                                   {"item_id": item_id, "listing_ids": [self.listing.id]}, format="json")
++        self.assertEqual(response.status_code, 400)
++        self.assertFalse(Lead.objects.filter(supplier=self.profile).exists())
++
++    def test_others_still_get_leads(self):
++        _, item_id, _ = self.submitted_request(self.api)
++        response = self.admin.post(f"{API}/admin/requests/send-to-suppliers/",
++                                   {"item_id": item_id, "listing_ids": [self.other_listing.id]}, format="json")
++        self.assertEqual(response.status_code, 201, response.data)
++
++
++# ===========================================================================
++# 6. Locations app
++# ===========================================================================
++
++class LocationsAppTests(BaseTest):
++    def test_models_belong_to_locations_and_keep_tables(self):
++        for name, table in (("State", "events_state"), ("City", "events_city"), ("Pincode", "events_pincode")):
++            model = apps.get_model("locations", name)
++            self.assertEqual(model._meta.db_table, table)
++        with self.assertRaises(LookupError):
++            apps.get_model("events", "City")
++
++    def test_links_point_to_locations_city(self):
++        from accounts.models import CustomerProfile as CP
++
++        self.assertIs(CP._meta.get_field("city").related_model, City)
++        self.assertIs(EventRequest._meta.get_field("city").related_model, City)
++        self.assertIs(Listing._meta.get_field("cities").related_model, City)
++
++    def test_same_urls_still_answer(self):
++        Pincode.objects.create(code="411045", city=self.pune, area_name="Baner")
++        anon = APIClient()
++        self.assertEqual(anon.get(f"{API}/catalog/states/").status_code, 200)
++        cities = anon.post(f"{API}/catalog/cities/search/", {"state_id": self.state.id}, format="json")
++        self.assertEqual(cities.data["count"], 1)
++        lookup = anon.post(f"{API}/catalog/pincodes/lookup/", {"pincode": "411045"}, format="json")
++        self.assertTrue(lookup.data["found"])
++        self.assertEqual(self.admin.get(f"{API}/admin/catalog/cities/").status_code, 200)
++        self.assertEqual(self.admin.get(f"{API}/admin/catalog/states/csv-sample/").status_code, 200)
++        created = self.admin.post(f"{API}/admin/catalog/cities/create/",
++                                  {"name": "Nashik", "state_id": self.state.id}, format="json")
++        self.assertEqual(created.status_code, 201, created.data)
++        self.assertEqual(anon.get(f"{API}/catalog/categories/").status_code, 200)
++
++
++def run():
++    import logging
++
++    from django.test.runner import DiscoverRunner
++
++    for name in ("django.request", "notifications", "config.housekeeping"):
++        logging.getLogger(name).setLevel(logging.CRITICAL)
++    keepdb = "--keepdb" in sys.argv
++    runner = DiscoverRunner(verbosity=2, interactive=False, keepdb=keepdb)
++    suite = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__])
++
++    runner.setup_test_environment()
++    old_config = runner.setup_databases()
++    try:
++        result = runner.run_suite(suite)
++    finally:
++        runner.teardown_databases(old_config)
++        runner.teardown_test_environment()
++
++    failed = len(result.failures) + len(result.errors)
++    print("\n" + "=" * 60)
++    print(f"BATCH 10 RESULT: {result.testsRun - failed}/{result.testsRun} passed")
++    print("ALL TESTS PASSED" if failed == 0 else f"{failed} TEST(S) FAILED - paste this output back")
++    print("=" * 60)
++    sys.exit(0 if failed == 0 else 1)
++
++
++if __name__ == "__main__":
++    run()
+diff --git a/scripts/test_batch_2.py b/scripts/test_batch_2.py
+index 3e02977..26bcd89 100644
+--- a/scripts/test_batch_2.py
++++ b/scripts/test_batch_2.py
+@@ -37,7 +37,8 @@ from rest_framework.test import APIClient  # noqa: E402
+ 
+ from accounts.models import SupplierProfile, User  # noqa: E402
+ from adminpanel.models import AuditLog  # noqa: E402
+-from events.models import Category, City, EventType, State  # noqa: E402
++from events.models import Category, EventType  # noqa: E402
++from locations.models import City, State  # noqa: E402
+ from listings.models import Listing, ListingMedia  # noqa: E402
+ from subscriptions.models import SubscriptionPlan, SupplierSubscription  # noqa: E402
+ from subscriptions.services import activate_subscription  # noqa: E402
+diff --git a/scripts/test_batch_3.py b/scripts/test_batch_3.py
+index 544d6b6..5c27afb 100644
+--- a/scripts/test_batch_3.py
++++ b/scripts/test_batch_3.py
+@@ -37,7 +37,8 @@ from rest_framework.test import APIClient  # noqa: E402
+ from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
+ from adminpanel.models import AuditLog  # noqa: E402
+ from event_requests.models import Connection, EventRequest, Lead, RequestNote  # noqa: E402
+-from events.models import Category, City, EventType, State  # noqa: E402
++from events.models import Category, EventType  # noqa: E402
++from locations.models import City, State  # noqa: E402
+ from listings.models import Listing  # noqa: E402
+ from subscriptions.models import SubscriptionPlan, SupplierSubscription  # noqa: E402
+ from subscriptions.services import activate_subscription, cancel_subscription  # noqa: E402
+@@ -325,8 +326,10 @@ class CustomerRequestTests(BaseTest):
+         self.assertEqual(Lead.objects.get(pk=lead_id).status, Lead.Status.CANCELLED)
+ 
+     def test_role_separation(self):
++        # Batch 10: a supplier is also a customer and may use the customer APIs.
+         supplier_try = self.photographer.post(f"{API}/customer/requests/search/", {}, format="json")
+-        self.assertEqual(supplier_try.status_code, 403)
++        self.assertEqual(supplier_try.status_code, 200)
++        self.assertEqual(supplier_try.data["count"], 0)  # never sees other customers' requests
+         customer_try = self.customer.post(f"{API}/admin/requests/search/", {}, format="json")
+         self.assertEqual(customer_try.status_code, 403)
+         customer_leads = self.customer.post(f"{API}/supplier/leads/search/", {}, format="json")
+diff --git a/scripts/test_batch_4.py b/scripts/test_batch_4.py
+index cd7a440..c389307 100644
+--- a/scripts/test_batch_4.py
++++ b/scripts/test_batch_4.py
+@@ -45,7 +45,8 @@ from rest_framework.test import APIClient  # noqa: E402
+ from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
+ from adminpanel.models import AuditLog  # noqa: E402
+ from event_requests.models import Lead  # noqa: E402
+-from events.models import Category, City, EventType, State  # noqa: E402
++from events.models import Category, EventType  # noqa: E402
++from locations.models import City, State  # noqa: E402
+ from listings.models import Listing  # noqa: E402
+ from notifications.models import DeviceToken, Notification  # noqa: E402
+ from payments import razorpay  # noqa: E402
+diff --git a/scripts/test_batch_5.py b/scripts/test_batch_5.py
+index dedeb1e..8966437 100644
+--- a/scripts/test_batch_5.py
++++ b/scripts/test_batch_5.py
+@@ -47,7 +47,8 @@ from adminpanel.exports import safe_cell  # noqa: E402
+ from adminpanel.models import AuditLog  # noqa: E402
+ from common.permissions import IsAdmin, IsCustomer, IsSupplier  # noqa: E402
+ from event_requests.models import Connection, EventRequest, Lead  # noqa: E402
+-from events.models import Category, City, EventType, State  # noqa: E402
++from events.models import Category, EventType  # noqa: E402
++from locations.models import City, State  # noqa: E402
+ from listings.models import Listing  # noqa: E402
+ from notifications.models import Notification  # noqa: E402
+ from payments.models import PaymentOrder  # noqa: E402
+@@ -346,8 +347,7 @@ def all_api_views():
+ 
+ PUBLIC_URLS = {
+     "api/v1/health/",
+-    "api/v1/auth/register/customer/",
+-    "api/v1/auth/register/supplier/",
++    "api/v1/auth/register/",
+     "api/v1/auth/register/otp/send/",
+     "api/v1/auth/register/otp/verify/",
+     "api/v1/auth/login/",
+@@ -456,10 +456,10 @@ class FullFlowTest(BaseTest):
+         ).data
+         self.assertTrue(all(item.get("id") for item in (category, event_type, city, plan)))
+ 
+-        # --- Supplier registers, fills profile, uploads KYC ---------------
++        # --- Supplier registers, applies (business profile), uploads KYC ---
+         anon = APIClient()
+         registered = anon.post(
+-            f"{API}/auth/register/supplier/",
++            f"{API}/auth/register/",
+             {"email": "studio@test.com", "password": PASSWORD, "phone": "+919822222222",
+              "otp_token": otp_token_for(anon, "studio@test.com")},
+             format="json",
+@@ -515,7 +515,7 @@ class FullFlowTest(BaseTest):
+ 
+         # --- Customer registers and browses ------------------------------
+         anon.post(
+-            f"{API}/auth/register/customer/",
++            f"{API}/auth/register/",
+             {"email": "asha@test.com", "password": PASSWORD, "full_name": "Asha", "phone": "+919811111111",
+              "otp_token": otp_token_for(anon, "asha@test.com")},
+             format="json",
+diff --git a/scripts/test_batch_6.py b/scripts/test_batch_6.py
+index b86bceb..5b312dc 100644
+--- a/scripts/test_batch_6.py
++++ b/scripts/test_batch_6.py
+@@ -49,7 +49,8 @@ from adminpanel.models import AuditLog  # noqa: E402
+ from common.permissions import IsAdmin, IsCustomer, IsSupplier  # noqa: E402
+ from config import housekeeping  # noqa: E402
+ from event_requests.models import Connection, EventRequest, Lead, RequestStatusHistory  # noqa: E402
+-from events.models import Category, City, EventType, State  # noqa: E402
++from events.models import Category, EventType  # noqa: E402
++from locations.models import City, State  # noqa: E402
+ from listings.models import Listing  # noqa: E402
+ from notifications.models import DeviceToken, Notification  # noqa: E402
+ from notifications.services import notify, notify_admins, retry_unsent  # noqa: E402
+diff --git a/scripts/test_batch_7.py b/scripts/test_batch_7.py
+index e068f24..60a0fec 100644
+--- a/scripts/test_batch_7.py
++++ b/scripts/test_batch_7.py
+@@ -45,7 +45,8 @@ from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
+ from adminpanel.models import AuditLog  # noqa: E402
+ from common.permissions import IsAdmin, IsCustomer, IsSupplier  # noqa: E402
+ from event_requests.models import Connection, EventRequest, Lead  # noqa: E402
+-from events.models import Category, City, EventType, Pincode, State  # noqa: E402
++from events.models import Category, EventType  # noqa: E402
++from locations.models import City, Pincode, State  # noqa: E402
+ from listings.models import Listing  # noqa: E402
+ from payments.models import PaymentOrder  # noqa: E402
+ from payments.services import invoice_data  # noqa: E402
+diff --git a/scripts/test_batch_8.py b/scripts/test_batch_8.py
+index 660ea88..ddf8b6d 100644
+--- a/scripts/test_batch_8.py
++++ b/scripts/test_batch_8.py
+@@ -39,8 +39,8 @@ from rest_framework.test import APIClient  # noqa: E402
+ 
+ from accounts.models import SupplierProfile, User  # noqa: E402
+ from event_requests.models import Connection, EventRequest, Lead  # noqa: E402
+-from events import india_post  # noqa: E402
+-from events.models import City, Pincode, State  # noqa: E402
++from locations import india_post  # noqa: E402
++from locations.models import City, Pincode, State  # noqa: E402
+ from listings.models import Listing  # noqa: E402
+ from reviews.models import Review  # noqa: E402
+ from support.models import Ticket  # noqa: E402
+diff --git a/scripts/test_batch_9.py b/scripts/test_batch_9.py
+index 4297a07..c68243a 100644
+--- a/scripts/test_batch_9.py
++++ b/scripts/test_batch_9.py
+@@ -58,11 +58,11 @@ class BaseTest(TestCase):
+     def verify(self, email, otp):
+         return self.client.post(f"{API}/auth/register/otp/verify/", {"email": email, "otp": otp}, format="json")
+ 
+-    def register(self, email, token=None, role="customer", **extra):
++    def register(self, email, token=None, **extra):
+         body = {"email": email, "password": PASSWORD, **extra}
+         if token is not None:
+             body["otp_token"] = token
+-        return self.client.post(f"{API}/auth/register/{role}/", body, format="json")
++        return self.client.post(f"{API}/auth/register/", body, format="json")
+ 
+     def token_for(self, email):
+         self.assertEqual(self.send(email).status_code, 200)
+@@ -104,11 +104,12 @@ class SignUpFlowTests(BaseTest):
+         self.assertEqual(challenge.user, user)  # linked after register
+         self.assertEqual(challenge.token_hash, "")
+ 
+-    def test_supplier_sign_up(self):
++    def test_future_supplier_signs_up_the_same_way(self):
++        # Batch 10: one sign-up. Suppliers register as customers, then apply.
+         token = self.token_for("studio@test.com")
+-        response = self.register("studio@test.com", token, role="supplier")
++        response = self.register("studio@test.com", token)
+         self.assertEqual(response.status_code, 201, response.data)
+-        self.assertEqual(response.data["role"], "SUPPLIER")
++        self.assertEqual(response.data["role"], "CUSTOMER")
+         self.assertTrue(response.data["is_verified"])
+ 
+     def test_new_user_can_log_in(self):
+@@ -204,7 +205,7 @@ class SignUpGuardTests(BaseTest):
+     def test_failed_register_keeps_the_token(self):
+         token = self.token_for("weak@test.com")
+         weak = self.client.post(
+-            f"{API}/auth/register/customer/",
++            f"{API}/auth/register/",
+             {"email": "weak@test.com", "password": "12345678", "otp_token": token}, format="json",
+         )
+         self.assertEqual(weak.status_code, 400)
+diff --git a/support/services.py b/support/services.py
+index 93af901..b59df7a 100644
+--- a/support/services.py
++++ b/support/services.py
+@@ -55,19 +55,21 @@ def check_attachment(uploaded_file):
+ # ---------------------------------------------------------------------------
+ 
+ def open_ticket(user, *, subject, category, message, request=None, review=None, attachment=None,
+-                priority=Ticket.Priority.NORMAL):
++                priority=Ticket.Priority.NORMAL, role=None):
++    """role: the side of the app the ticket is opened from (CUSTOMER / SUPPLIER). Default: the account's role."""
++    role = role or user.role
+     check_attachment(attachment)
+     now = timezone.now()
+     with transaction.atomic():
+         ticket = Ticket.objects.create(
+-            user=user, role=user.role, subject=subject, category=category, priority=priority,
++            user=user, role=role, subject=subject, category=category, priority=priority,
+             request=request, review=review, last_message_at=now,
+         )
+         _add_message(ticket, author=user, text=message, is_staff=False, attachment=attachment)
+     notify_admins(
+         kind="ticket.new",
+         title=f"New ticket #{ticket.pk}: {subject}"[:150],
+-        body=f"{user.email} ({user.role.lower()}) - {Ticket.Category(category).label}",
++        body=f"{user.email} ({role.lower()}) - {Ticket.Category(category).label}",
+         data={"ticket_id": ticket.pk},
+     )
+     return ticket
+diff --git a/support/ui_instructions/customer.txt b/support/ui_instructions/customer.txt
+index 7c3c5c8..97466d5 100644
+--- a/support/ui_instructions/customer.txt
++++ b/support/ui_instructions/customer.txt
+@@ -9,6 +9,8 @@ PURPOSE
+   same ticket (a chat). Notifications: kind "ticket.reply" (data: ticket_id, status) when
+   our team answers, "ticket.status" when the status changes.
+   A review with "Was it delivered? = No" opens a ticket by itself (category DELIVERY).
++  Batch 10: a supplier account can use these too (customer view). Tickets opened here
++  only show here; tickets opened from supplier/support/... only show there.
+ 
+ CATEGORIES   PAYMENT, REQUEST, DELIVERY, LISTING, ACCOUNT, OTHER
+ STATUS       OPEN -> IN_PROGRESS -> WAITING_FOR_USER ("Waiting for your reply") -> RESOLVED -> CLOSED
+diff --git a/support/urls.py b/support/urls.py
+index e54aa27..8489714 100644
+--- a/support/urls.py
++++ b/support/urls.py
+@@ -9,9 +9,13 @@ from common.permissions import IsCustomer, IsSupplier
+ from . import views
+ 
+ 
+-def role_urls(prefix, permission):
+-    """The same 5 APIs for one role, e.g. customer/support/tickets/create/."""
+-    allow = {"permission_classes": [permission]}
++def role_urls(prefix, permission, role):
++    """
++    The same 5 APIs for one role, e.g. customer/support/tickets/create/.
++    The ticket's role comes from the URL, not the account: a supplier is also a
++    customer and keeps the two sides' tickets apart.
++    """
++    allow = {"permission_classes": [permission], "ticket_role": role}
+     return [
+         path(f"{prefix}/support/tickets/create/", views.TicketCreateAPIView.as_view(**allow)),
+         path(f"{prefix}/support/tickets/search/", views.TicketSearchAPIView.as_view(**allow)),
+@@ -22,8 +26,8 @@ def role_urls(prefix, permission):
+ 
+ 
+ urlpatterns = [
+-    *role_urls("customer", IsCustomer),   # #C
+-    *role_urls("supplier", IsSupplier),   # #S
++    *role_urls("customer", IsCustomer, "CUSTOMER"),   # #C
++    *role_urls("supplier", IsSupplier, "SUPPLIER"),   # #S
+     # ---- #A admin ----------------------------------------------------------
+     path("admin/support/tickets/search/", views.AdminTicketSearchAPIView.as_view()),
+     path("admin/support/tickets/detail/", views.AdminTicketDetailAPIView.as_view()),
+diff --git a/support/views.py b/support/views.py
+index 08bab34..cbce198 100644
+--- a/support/views.py
++++ b/support/views.py
+@@ -57,21 +57,32 @@ def ticket_queryset():
+     return Ticket.objects.select_related("user", "assigned_to").prefetch_related("messages__author")
+ 
+ 
+-def get_my_ticket(request, ticket_id):
++def my_tickets(request, role):
++    """
++    The logged in user's tickets for one side of the app. A supplier is also a
++    customer: tickets opened from the customer view stay there, and tickets
++    opened from the supplier view stay there.
++    """
++    tickets = Ticket.objects.filter(user=request.user)
++    return tickets.filter(role=role) if role else tickets
++
++
++def get_my_ticket(request, ticket_id, role=None):
+     """A ticket of the logged in user. Other users' tickets give 404."""
+-    return get_object_or_404(ticket_queryset(), pk=ticket_id, user=request.user)
++    return get_object_or_404(ticket_queryset().filter(role=role) if role else ticket_queryset(),
++                             pk=ticket_id, user=request.user)
+ 
+ 
+-def my_detail(request, ticket_id, status_code=status.HTTP_200_OK):
+-    ticket = get_my_ticket(request, ticket_id)
++def my_detail(request, ticket_id, status_code=status.HTTP_200_OK, role=None):
++    ticket = get_my_ticket(request, ticket_id, role)
+     return Response(TicketDetailSerializer(ticket, context={"request": request}).data, status=status_code)
+ 
+ 
+-def related_request(user, request_id):
+-    """The event request a ticket is about. Customers: their own. Suppliers: one they got a lead for."""
++def related_request(user, request_id, role):
++    """The event request a ticket is about. Customer view: their own. Supplier view: one they got a lead for."""
+     if not request_id:
+         return None
+-    if user.role == User.Role.CUSTOMER:
++    if role == User.Role.CUSTOMER:
+         found = EventRequest.objects.filter(pk=request_id, customer=user).first()
+     else:
+         found = EventRequest.objects.filter(pk=request_id, items__leads__supplier__user=user).distinct().first()
+@@ -82,9 +93,14 @@ def related_request(user, request_id):
+ 
+ # ===========================================================================
+ # Customer and supplier: my tickets  (#C #S)
++# urls.py sets ticket_role ("CUSTOMER" or "SUPPLIER") from the URL prefix.
+ # ===========================================================================
+ 
+-class TicketCreateAPIView(APIView):
++class MyTicketAPIView(APIView):
++    ticket_role = None
++
++
++class TicketCreateAPIView(MyTicketAPIView):
+     """
+     #C #S  POST .../support/tickets/create/
+            {"subject", "category", "message", "request_id"?, "attachment"? (file)}
+@@ -101,13 +117,14 @@ class TicketCreateAPIView(APIView):
+             subject=data["subject"],
+             category=data["category"],
+             message=data["message"],
+-            request=related_request(request.user, data.get("request_id")),
++            request=related_request(request.user, data.get("request_id"), self.ticket_role),
+             attachment=data.get("attachment"),
++            role=self.ticket_role,
+         )
+-        return my_detail(request, ticket.pk, status.HTTP_201_CREATED)
++        return my_detail(request, ticket.pk, status.HTTP_201_CREATED, self.ticket_role)
+ 
+ 
+-class TicketSearchAPIView(APIView):
++class TicketSearchAPIView(MyTicketAPIView):
+     """#C #S  POST .../support/tickets/search/  {"status"?, "page", "page_size"}  -> newest activity first"""
+ 
+     def post(self, request):
+@@ -116,23 +133,23 @@ class TicketSearchAPIView(APIView):
+         filters = serializer.validated_data
+         services.auto_close_resolved_tickets()  # statuses up to date on read
+ 
+-        tickets = Ticket.objects.filter(user=request.user)
++        tickets = my_tickets(request, self.ticket_role)
+         if filters.get("status"):
+             tickets = tickets.filter(status=filters["status"])
+         return page_response(tickets, TicketCardSerializer, filters, request)
+ 
+ 
+-class TicketDetailAPIView(APIView):
++class TicketDetailAPIView(MyTicketAPIView):
+     """#C #S  POST .../support/tickets/detail/  {"id"}  -> ticket + all messages (oldest first)"""
+ 
+     def post(self, request):
+         serializer = IdInputSerializer(data=request.data)
+         serializer.is_valid(raise_exception=True)
+         services.auto_close_resolved_tickets()
+-        return my_detail(request, serializer.validated_data["id"])
++        return my_detail(request, serializer.validated_data["id"], role=self.ticket_role)
+ 
+ 
+-class TicketReplyAPIView(APIView):
++class TicketReplyAPIView(MyTicketAPIView):
+     """#C #S  POST .../support/tickets/reply/  {"id", "message", "attachment"? (file)}  (409 if CLOSED)"""
+ 
+     throttle_scope = "support"
+@@ -141,27 +158,27 @@ class TicketReplyAPIView(APIView):
+         serializer = TicketReplyInputSerializer(data=request.data)
+         serializer.is_valid(raise_exception=True)
+         data = serializer.validated_data
+-        ticket = get_my_ticket(request, data["id"])
++        ticket = get_my_ticket(request, data["id"], self.ticket_role)
+         if ticket.status == Ticket.Status.CLOSED:
+             return Response(
+                 {"message": "This ticket is closed. Please open a new ticket.", "errors": {}},
+                 status=status.HTTP_409_CONFLICT,
+             )
+         services.user_reply(ticket, user=request.user, text=data["message"], attachment=data.get("attachment"))
+-        return my_detail(request, ticket.pk)
++        return my_detail(request, ticket.pk, role=self.ticket_role)
+ 
+ 
+-class TicketCloseAPIView(APIView):
++class TicketCloseAPIView(MyTicketAPIView):
+     """#C #S  POST .../support/tickets/close/  {"id"}  -> my problem is solved"""
+ 
+     def post(self, request):
+         serializer = IdInputSerializer(data=request.data)
+         serializer.is_valid(raise_exception=True)
+-        ticket = get_my_ticket(request, serializer.validated_data["id"])
++        ticket = get_my_ticket(request, serializer.validated_data["id"], self.ticket_role)
+         if ticket.status == Ticket.Status.CLOSED:
+             return Response({"message": "This ticket is already closed.", "errors": {}}, status=status.HTTP_409_CONFLICT)
+         services.user_close(ticket)
+-        return my_detail(request, ticket.pk)
++        return my_detail(request, ticket.pk, role=self.ticket_role)
+ 
+ 
+ # ===========================================================================
+-- 
+2.43.0
+
