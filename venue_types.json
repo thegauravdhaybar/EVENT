@@ -1,0 +1,92 @@
+[
+  {
+    "name": "Banquet hall",
+    "icon": "banquet_hall",
+    "sort_order": 1,
+    "is_active": true
+  },
+  {
+    "name": "Lawn",
+    "icon": "lawn",
+    "sort_order": 2,
+    "is_active": true
+  },
+  {
+    "name": "Hotel",
+    "icon": "hotel",
+    "sort_order": 3,
+    "is_active": true
+  },
+  {
+    "name": "Resort",
+    "icon": "resort",
+    "sort_order": 4,
+    "is_active": true
+  },
+  {
+    "name": "Farmhouse",
+    "icon": "farmhouse",
+    "sort_order": 5,
+    "is_active": true
+  },
+  {
+    "name": "Marriage hall (Mangal karyalay)",
+    "icon": "marriage_hall",
+    "sort_order": 6,
+    "is_active": true
+  },
+  {
+    "name": "Temple hall",
+    "icon": "temple_hall",
+    "sort_order": 7,
+    "is_active": true
+  },
+  {
+    "name": "Community hall",
+    "icon": "community_hall",
+    "sort_order": 8,
+    "is_active": true
+  },
+  {
+    "name": "Rooftop / terrace",
+    "icon": "rooftop",
+    "sort_order": 9,
+    "is_active": true
+  },
+  {
+    "name": "Beach venue",
+    "icon": "beach",
+    "sort_order": 10,
+    "is_active": true
+  },
+  {
+    "name": "Restaurant / cafe",
+    "icon": "restaurant",
+    "sort_order": 11,
+    "is_active": true
+  },
+  {
+    "name": "Club house",
+    "icon": "club_house",
+    "sort_order": 12,
+    "is_active": true
+  },
+  {
+    "name": "Open ground",
+    "icon": "open_ground",
+    "sort_order": 13,
+    "is_active": true
+  },
+  {
+    "name": "Home / residence",
+    "icon": "home",
+    "sort_order": 14,
+    "is_active": true
+  },
+  {
+    "name": "Auditorium",
+    "icon": "auditorium",
+    "sort_order": 15,
+    "is_active": true
+  }
+]
