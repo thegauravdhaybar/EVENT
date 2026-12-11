@@ -1,5 +1,5 @@
 """
-Catalog APIs: categories and event types.
+Catalog APIs: categories, event types and venue types (batch 11).
 The location master (states, cities, pincodes) is in the locations app.
 
 #A = admin   #S = supplier   #C = customer
@@ -20,7 +20,7 @@ from common.admin_crud import (
     CatalogAdminUpdateAPIView,
 )
 
-from .models import Category, EventType
+from .models import Category, EventType, VenueType
 from .serializers import (
     AdminCategorySerializer,
     AdminEventTypeSerializer,
@@ -28,6 +28,9 @@ from .serializers import (
     CategorySerializer,
     EventTypeInputSerializer,
     EventTypeSerializer,
+    AdminVenueTypeSerializer,
+    VenueTypeInputSerializer,
+    VenueTypeSerializer,
 )
 
 
@@ -57,9 +60,20 @@ class EventTypeListAPIView(APIView):
         return Response(EventTypeSerializer(event_types, many=True).data)
 
 
+class VenueTypeListAPIView(APIView):
+    """#C  GET /api/v1/catalog/venue-types/  -> active venue types (empty until admin adds some)."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        venue_types = VenueType.objects.filter(is_active=True)
+        return Response(VenueTypeSerializer(venue_types, many=True).data)
+
+
 # ===========================================================================
 # Admin management  (#A)
-# Same 5 APIs for categories and event types (see common/admin_crud.py).
+# Same 5 APIs for categories, event types and venue types (see common/admin_crud.py).
 # ===========================================================================
 
 # ---- Categories -----------------------------------------------------------
@@ -118,3 +132,32 @@ class AdminEventTypeUpdateAPIView(EventTypeAdminMixin, CatalogAdminUpdateAPIView
 
 class AdminEventTypeDeleteAPIView(EventTypeAdminMixin, CatalogAdminDeleteAPIView):
     """#A  POST /api/v1/admin/catalog/event-types/delete/   {"id"}"""
+
+
+# ---- Venue types (batch 11) -----------------------------------------------
+
+class VenueTypeAdminMixin:
+    model = VenueType
+    output_serializer = AdminVenueTypeSerializer
+    input_serializer = VenueTypeInputSerializer
+    log_name = "venue_type"
+
+
+class AdminVenueTypeListAPIView(VenueTypeAdminMixin, CatalogAdminListAPIView):
+    """#A  GET  /api/v1/admin/catalog/venue-types/"""
+
+
+class AdminVenueTypeCreateAPIView(VenueTypeAdminMixin, CatalogAdminCreateAPIView):
+    """#A  POST /api/v1/admin/catalog/venue-types/create/"""
+
+
+class AdminVenueTypeDetailAPIView(VenueTypeAdminMixin, CatalogAdminDetailAPIView):
+    """#A  POST /api/v1/admin/catalog/venue-types/detail/   {"id"}"""
+
+
+class AdminVenueTypeUpdateAPIView(VenueTypeAdminMixin, CatalogAdminUpdateAPIView):
+    """#A  POST /api/v1/admin/catalog/venue-types/update/   {"id", ...}"""
+
+
+class AdminVenueTypeDeleteAPIView(VenueTypeAdminMixin, CatalogAdminDeleteAPIView):
+    """#A  POST /api/v1/admin/catalog/venue-types/delete/   {"id"}  (409 while used by a request)"""

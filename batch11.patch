@@ -1,0 +1,990 @@
+diff --git a/BATCH_11_NOTES.md b/BATCH_11_NOTES.md
+new file mode 100644
+index 0000000..68e863d
+--- /dev/null
++++ b/BATCH_11_NOTES.md
+@@ -0,0 +1,80 @@
++# Batch 11: venue type
++
++Event requests can now say **what kind of venue** it is (Banquet hall, Lawn, Hotel, Farmhouse...).
++
++- **Admin-managed master.** Admin creates every venue type. **Nothing is seeded**, so the list is
++  empty until admin adds some.
++- **Optional on the event request.** Customers and admin may set it, change it or clear it (`null`).
++  Submitting does **not** need a venue type.
++- **Listings and search lists are not changed.**
++
++2 migrations, both safe on a live database (1 new table, 1 new nullable column; existing requests
++get `venue_type = null`). 6 new APIs. 6 existing APIs plus 1 CSV export gain an optional field;
++nothing is removed or renamed, so current apps keep working.
++
++```
++python manage.py migrate
++python scripts/test_batch_11.py      # or python scripts/test_all.py
++```
++
++## 1. New model
++
++| Model | Fields |
++|---|---|
++| `events.VenueType` | `name` (unique), `icon`, `sort_order`, `is_active`, `created_at`, `updated_at`; ordered by `sort_order`, `name` |
++| `event_requests.EventRequest` | + `venue_type` (FK to `VenueType`, null allowed, `PROTECT`) |
++
++Migrations: `events/0005_batch11_venue_type`, `event_requests/0005_batch11_venue_type`.
++
++## 2. New APIs (6)
++
++Same pattern as event types (shared views in `common/admin_crud.py`, every admin change in the audit log
++as `venue_type.create / update / delete`).
++
++| API | Who | Body / result |
++|---|---|---|
++| `GET catalog/venue-types/` | public | `[{"id", "name", "icon", "sort_order"}]`, active only |
++| `GET admin/catalog/venue-types/` | admin | all, with `is_active`, `created_at`, `updated_at` |
++| `POST admin/catalog/venue-types/create/` | admin | `{"name"*, "icon", "sort_order", "is_active"}` -> 201 |
++| `POST admin/catalog/venue-types/detail/` | admin | `{"id"}` |
++| `POST admin/catalog/venue-types/update/` | admin | `{"id", ...changed fields}` |
++| `POST admin/catalog/venue-types/delete/` | admin | `{"id"}`; 409 while a request uses it (set `is_active=false` instead) |
++
++A name already used (any letter case) gives 400 `errors.name`.
++
++## 3. Changed APIs (6 + CSV)
++
++| API | Change |
++|---|---|
++| `POST customer/requests/create/` | accepts optional `venue_type_id` (null allowed) |
++| `POST customer/requests/update/` | accepts optional `venue_type_id`; `null` clears it (DRAFT only, as before) |
++| `POST customer/requests/detail/` | returns `"venue_type": {"id", "name"}` or `null` (so do create, update, submit, cancel, confirm, items/*, which return the same full request) |
++| `POST admin/requests/update/` | accepts optional `venue_type_id`; `null` clears it |
++| `POST admin/requests/detail/` | returns `"venue_type": {"id", "name"}` or `null` |
++| `POST supplier/leads/detail/` | returns `"venue_type": "Banquet hall"` or `null` |
++| `POST admin/exports/requests/` | new `venue_type` column, right before `venue_pincode` |
++
++`venue_type_id` must be an active venue type, otherwise 400 `errors.venue_type_id` "Choose an active venue type.".
++Request cards in the search lists (customer, admin) and listings are unchanged.
++
++## 4. Files
++
++- `events/`: `models.py`, `serializers.py`, `views.py`, `urls.py`, `migrations/0005_batch11_venue_type.py`,
++  `ui_instructions/admin.txt`, `ui_instructions/customer.txt`
++- `event_requests/`: `models.py`, `serializers.py`, `views.py`, `migrations/0005_batch11_venue_type.py`,
++  `ui_instructions/customer.txt`, `ui_instructions/admin.txt`, `ui_instructions/supplier.txt`
++- `adminpanel/`: `exports.py`, `ui_instructions/admin.txt`
++- `scripts/test_batch_11.py` (new, 13 tests), `scripts/test_all.py` (runs batch 11 too)
++- `README.md`, `BATCH_11_NOTES.md`
++
++## 5. App changes
++
++- **Admin panel:** new "Venue types" master screen (same as Event types). Request detail / edit shows a
++  venue type dropdown (optional, with a "None" choice).
++- **Customer app:** optional "Venue type" picker on the event form from `GET catalog/venue-types/`;
++  hide it while the list is empty.
++- **Supplier app:** show the venue type on the lead page when it is not null.
++
++## 6. Tests
++
++`python scripts/test_all.py`: **396/396 passed** (batches 1 to 11, MySQL-compatible MariaDB, Django 6.1.3).
+diff --git a/README.md b/README.md
+index 97a86d6..904396a 100644
+--- a/README.md
++++ b/README.md
+@@ -83,6 +83,7 @@ Razorpay and S3 are faked in tests, so no keys or internet are needed.
+ | test_batch_10.py | one sign-up, apply as supplier, supplier on the customer side, no leads on own request, locations app |
+ | test_batch_8.py | load_pincodes (India Post directory), seed_demo (demo logins + data, clear, refuses on live) |
+ | test_batch_7.py | location master: states, cities, pincodes, bulk insert + CSV upload + sample, venue address, profile city + pincode, site-wide state/city filter |
++| test_batch_11.py | venue type master (admin CRUD, public list), optional venue type on event requests, supplier lead, CSV export |
+ 
+ ## 3. Project layout
+ 
+@@ -92,7 +93,7 @@ config/          settings (all from .env), urls, housekeeping (time-based jobs w
+ common/          storage/s3.py (file storage), permissions.py (roles), exceptions.py (error format),
+                  admin_crud.py (shared admin list/create/detail/update/delete views for master data)
+ accounts/        users, login (JWT), OTP, profiles, profile photo, supplier KYC, admin user/supplier review
+-events/          catalog: categories, event types
++events/          catalog: categories, event types, venue types
+ locations/       location master (states -> cities -> pincodes), bulk / CSV import, India Post pincode loader
+ subscriptions/   plans, supplier subscriptions, reminders, expiry
+ listings/        supplier listings, photos/videos, admin approval, public browse
+@@ -287,6 +288,8 @@ For push, put the Firebase key at `./secrets/firebase.json` (section 7).
+   (browse categories / listing search / listing detail "similar", customer requests, supplier leads,
+   admin requests / listings / suppliers). A city outside the given state is a 400.
+ - Event requests have `venue` (place name), `venue_address`, `landmark` and `venue_pincode` (required to submit).
++  Since batch 11 they also have an optional `venue_type` from the admin-managed venue type master
++  (`admin/catalog/venue-types/...`, public list `catalog/venue-types/`). Nothing is seeded for venue types.
+   Customer and supplier profiles have `city_id` (from the master) and `pincode` (required for suppliers).
+ - Pincode check: always 6 digits; when the master knows the pincode it must belong to the chosen city.
+   `PINCODE_STRICT=true` also refuses pincodes that are not in the master (switch on once the full list is loaded).
+diff --git a/adminpanel/exports.py b/adminpanel/exports.py
+index 1a9bcbd..e7140ca 100644
+--- a/adminpanel/exports.py
++++ b/adminpanel/exports.py
+@@ -114,13 +114,13 @@ def payments_rows(filters):
+ def requests_rows(filters):
+     requests = in_date_range(
+         EventRequest.objects.exclude(status=EventRequest.Status.DRAFT)
+-        .select_related("customer", "event_type", "city__state", "assigned_to")
++        .select_related("customer", "event_type", "venue_type", "city__state", "assigned_to")
+         .prefetch_related("items__category", "connections"),
+         "submitted_at", filters.get("date_from"), filters.get("date_to"),
+     ).order_by("id")
+     if filters.get("status"):
+         requests = requests.filter(status=filters["status"])
+-    header = ["id", "customer_email", "event_type", "event_date", "city", "state", "venue_pincode", "guest_count", "budget", "services",
++    header = ["id", "customer_email", "event_type", "event_date", "city", "state", "venue_type", "venue_pincode", "guest_count", "budget", "services",
+               "status", "assigned_to", "connections", "submitted_at", "first_response_at", "completed_at",
+               "cancel_reason"]
+ 
+@@ -129,6 +129,7 @@ def requests_rows(filters):
+             services = ", ".join(item.category.name for item in event_request.items.all())
+             yield [event_request.id, event_request.customer.email, event_request.event_type.name,
+                    event_request.event_date, event_request.city.name, event_request.city.state.name,
++                   event_request.venue_type.name if event_request.venue_type else "",
+                    event_request.venue_pincode, event_request.guest_count,
+                    event_request.budget, services, event_request.status,
+                    event_request.assigned_to.email if event_request.assigned_to else "",
+diff --git a/adminpanel/ui_instructions/admin.txt b/adminpanel/ui_instructions/admin.txt
+index d71651d..b87d011 100644
+--- a/adminpanel/ui_instructions/admin.txt
++++ b/adminpanel/ui_instructions/admin.txt
+@@ -108,7 +108,7 @@ CSV EXPORTS  (the answer is a file, not JSON)
+   POST /admin/exports/users/        {"role": "CUSTOMER|SUPPLIER|ADMIN", "date_from", "date_to"}
+   POST /admin/exports/suppliers/    {"status": "PENDING|APPROVED|REJECTED|BLOCKED", "date_from", "date_to"}
+   POST /admin/exports/payments/     {"status": "CREATED|PAID|FAILED|EXPIRED", "date_from", "date_to"}
+-  POST /admin/exports/requests/     {"status", "date_from", "date_to"}   (submit date)
++  POST /admin/exports/requests/     {"status", "date_from", "date_to"}   (submit date; has a venue_type column since batch 11)
+   POST /admin/exports/audit-logs/   {"date_from", "date_to"}
+   Frontend: send with responseType "blob" and save it using the file name from the
+   Content-Disposition header (e.g. payments-20261202-1730.csv). Opens in Excel.
+diff --git a/event_requests/migrations/0005_batch11_venue_type.py b/event_requests/migrations/0005_batch11_venue_type.py
+new file mode 100644
+index 0000000..be2676f
+--- /dev/null
++++ b/event_requests/migrations/0005_batch11_venue_type.py
+@@ -0,0 +1,26 @@
++# Generated by Django 6.1.3 on 2026-12-11 08:05
++
++import django.db.models.deletion
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("event_requests", "0004_batch10_city_to_locations"),
++        ("events", "0005_batch11_venue_type"),
++    ]
++
++    operations = [
++        migrations.AddField(
++            model_name="eventrequest",
++            name="venue_type",
++            field=models.ForeignKey(
++                blank=True,
++                null=True,
++                on_delete=django.db.models.deletion.PROTECT,
++                related_name="requests",
++                to="events.venuetype",
++            ),
++        ),
++    ]
+diff --git a/event_requests/models.py b/event_requests/models.py
+index 9b8f5ac..a693b9e 100644
+--- a/event_requests/models.py
++++ b/event_requests/models.py
+@@ -36,6 +36,10 @@ class EventRequest(models.Model):
+     event_type = models.ForeignKey("events.EventType", on_delete=models.PROTECT, related_name="requests")
+     event_date = models.DateField()
+     city = models.ForeignKey("locations.City", on_delete=models.PROTECT, related_name="requests")
++    # Batch 11: optional kind of venue (Banquet hall, Lawn...), from the admin-managed master.
++    venue_type = models.ForeignKey(
++        "events.VenueType", on_delete=models.PROTECT, null=True, blank=True, related_name="requests"
++    )
+     venue = models.CharField(max_length=255, blank=True)  # place name, e.g. "Royal Banquet Hall"
+     venue_address = models.CharField(max_length=500, blank=True)  # street / area
+     landmark = models.CharField(max_length=150, blank=True)
+diff --git a/event_requests/serializers.py b/event_requests/serializers.py
+index e0f54bd..9d5c2b3 100644
+--- a/event_requests/serializers.py
++++ b/event_requests/serializers.py
+@@ -3,7 +3,7 @@ from django.utils import timezone
+ from rest_framework import serializers
+ 
+ from common.storage.s3 import file_url
+-from events.models import Category, EventType
++from events.models import Category, EventType, VenueType
+ from locations.models import City
+ from locations.services import LocationFilterInputSerializer, check_pincode
+ 
+@@ -105,6 +105,7 @@ class RequestCardSerializer(serializers.Serializer):
+ 
+ 
+ class RequestDetailSerializer(RequestCardSerializer):
++    venue_type = NamedItemSerializer(read_only=True, allow_null=True)  # null when not chosen
+     venue = serializers.CharField(read_only=True)
+     venue_address = serializers.CharField(read_only=True)
+     landmark = serializers.CharField(read_only=True)
+@@ -235,6 +236,7 @@ class SupplierLeadCardSerializer(serializers.Serializer):
+ 
+ class SupplierLeadDetailSerializer(SupplierLeadCardSerializer):
+     request_id = serializers.IntegerField(source="request_item.request_id", read_only=True)
++    venue_type = serializers.CharField(source="request_item.request.venue_type.name", read_only=True, default=None)
+     venue = serializers.CharField(source="request_item.request.venue", read_only=True)
+     venue_pincode = serializers.CharField(source="request_item.request.venue_pincode", read_only=True)
+     guest_count = serializers.IntegerField(source="request_item.request.guest_count", read_only=True)
+@@ -277,12 +279,20 @@ class PageInputSerializer(serializers.Serializer):
+     page_size = serializers.IntegerField(required=False, min_value=1, max_value=100, default=20)
+ 
+ 
++def check_venue_type(value):
++    """venue_type_id is optional: null is fine, otherwise it must be an active venue type."""
++    if value is not None and not VenueType.objects.filter(pk=value, is_active=True).exists():
++        raise serializers.ValidationError("Choose an active venue type.")
++    return value
++
++
+ class RequestInputSerializer(serializers.Serializer):
+     """Customer create (required fields) and update (partial=True)."""
+ 
+     event_type_id = serializers.IntegerField(min_value=1)
+     event_date = serializers.DateField()
+     city_id = serializers.IntegerField(min_value=1)
++    venue_type_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)  # optional; null clears it
+     venue = serializers.CharField(max_length=255, required=False, allow_blank=True)
+     venue_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
+     landmark = serializers.CharField(max_length=150, required=False, allow_blank=True)
+@@ -301,6 +311,9 @@ class RequestInputSerializer(serializers.Serializer):
+             raise serializers.ValidationError("Choose an active city.")
+         return value
+ 
++    def validate_venue_type_id(self, value):
++        return check_venue_type(value)
++
+     def validate_event_date(self, value):
+         if value <= timezone.localdate():
+             raise serializers.ValidationError("Event date must be in the future.")
+@@ -362,6 +375,7 @@ class AdminRequestUpdateInputSerializer(serializers.Serializer):
+ 
+     id = serializers.IntegerField(min_value=1)
+     event_date = serializers.DateField(required=False)
++    venue_type_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)  # null clears it
+     venue = serializers.CharField(max_length=255, required=False, allow_blank=True)
+     venue_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
+     landmark = serializers.CharField(max_length=150, required=False, allow_blank=True)
+@@ -369,6 +383,9 @@ class AdminRequestUpdateInputSerializer(serializers.Serializer):
+     guest_count = serializers.IntegerField(min_value=1, max_value=100000, required=False)
+     note = serializers.CharField(max_length=1000)
+ 
++    def validate_venue_type_id(self, value):
++        return check_venue_type(value)
++
+     def validate_event_date(self, value):
+         if value <= timezone.localdate():
+             raise serializers.ValidationError("Event date must be in the future.")
+diff --git a/event_requests/ui_instructions/admin.txt b/event_requests/ui_instructions/admin.txt
+index d07f400..efa126c 100644
+--- a/event_requests/ui_instructions/admin.txt
++++ b/event_requests/ui_instructions/admin.txt
+@@ -45,9 +45,11 @@ FLOW
+    POST /admin/requests/notes/add/     {"id", "text"}      internal, customer never sees it
+    POST /admin/requests/change-status/ {"id", "status", "note"}  note required for CANCELLED
+         Wrong moves give 400 with the reason (e.g. SUBMITTED -> COMPLETED).
+-   POST /admin/requests/update/        {"id", "event_date", "venue", "venue_address", "landmark", "venue_pincode",
++   POST /admin/requests/update/        {"id", "event_date", "venue_type_id" (null clears it), "venue", "venue_address", "landmark", "venue_pincode",
+                                         "guest_count", "note"*}
+         venue_pincode is checked against the request's city (400 errors.venue_pincode).
++        venue_type_id must be an active venue type (400 errors.venue_type_id). Detail returns
++        "venue_type": {"id","name"} or null (batch 11).
+         Reschedule / correct details. The note goes to the timeline.
+ 
+ 3. FIND SUPPLIERS FOR ONE SERVICE (item)
+diff --git a/event_requests/ui_instructions/customer.txt b/event_requests/ui_instructions/customer.txt
+index 56317c7..6b43eac 100644
+--- a/event_requests/ui_instructions/customer.txt
++++ b/event_requests/ui_instructions/customer.txt
+@@ -30,10 +30,13 @@ STATUS (show as a progress bar)
+ 2. PLAN AN EVENT (step 1: details)
+    POST /customer/requests/create/
+         {"event_type_id"*, "event_date"* ("2027-02-14", must be in the future), "city_id"*,
++         "venue_type_id" (optional, from GET /catalog/venue-types/; null clears it),
+          "venue" (place name, e.g. "Royal Banquet Hall"), "venue_address" (street / area),
+          "landmark", "venue_pincode" (6 digits), "guest_count", "budget" ("200000.00"), "notes"}
+         Pickers: GET /catalog/event-types/, then State -> City (GET /catalog/states/,
+         POST /catalog/cities/search/). POST /catalog/pincodes/lookup/ can fill state + city from the pincode.
++        venue_type_id is optional, also at submit. It must be an active venue type
++        (400 errors.venue_type_id "Choose an active venue type.").
+         venue_pincode is optional while DRAFT but REQUIRED to submit (400 errors.venue_pincode).
+         When our pincode list knows it, it must belong to the chosen city
+         (400 errors.venue_pincode "This pincode is in Mumbai, not Pune.").
+@@ -41,7 +44,7 @@ STATUS (show as a progress bar)
+ 
+    Full request (returned by create, detail, update, items/*, submit, cancel, confirm):
+      {"id", "event_type", "event_date", "city", "guest_count", "status", "item_count",
+-      "venue", "venue_address", "landmark", "venue_pincode", "budget", "notes", "cancel_reason",
++      "venue_type": {"id","name"} or null, "venue", "venue_address", "landmark", "venue_pincode", "budget", "notes", "cancel_reason",
+       "items": [{"id", "category": {"id","name"},
+                  "preferred_listing": {"id","title","price","price_unit"} or null,
+                  "quantity", "notes"}],
+diff --git a/event_requests/ui_instructions/supplier.txt b/event_requests/ui_instructions/supplier.txt
+index a494a4a..8b1d39d 100644
+--- a/event_requests/ui_instructions/supplier.txt
++++ b/event_requests/ui_instructions/supplier.txt
+@@ -25,7 +25,7 @@ LEAD STATUS
+ 
+ 2. LEAD PAGE
+    POST /supplier/leads/detail/  {"id"}   (opening it marks SENT as VIEWED)
+-   -> card fields + {"request_id", "venue" (place name), "venue_pincode", "guest_count", "request_status", "quantity",
++   -> card fields + {"request_id", "venue_type" (name, e.g. "Banquet hall", or null), "venue" (place name), "venue_pincode", "guest_count", "request_status", "quantity",
+       "item_notes", "admin_message", "supplier_message", "quoted_price", "decline_reason",
+       "connection": null  or  {"id", "connected_at", "agreed_price", "job_done_at",
+                                "customer": {"full_name", "email", "phone"},
+diff --git a/event_requests/views.py b/event_requests/views.py
+index ac0a47e..72a26a6 100644
+--- a/event_requests/views.py
++++ b/event_requests/views.py
+@@ -65,7 +65,7 @@ def page_response(queryset, serializer_class, filters, request):
+ 
+ def request_queryset():
+     """Requests with what the customer screens need."""
+-    return EventRequest.objects.select_related("event_type", "city__state", "customer").prefetch_related(
++    return EventRequest.objects.select_related("event_type", "venue_type", "city__state", "customer").prefetch_related(
+         "items__category",
+         "items__preferred_listing",
+         "connections__supplier__user",
+@@ -89,6 +89,7 @@ def lead_queryset():
+         "listing",
+         "request_item__category",
+         "request_item__request__event_type",
++        "request_item__request__venue_type",
+         "request_item__request__city__state",
+         "request_item__request__customer__customer_profile",
+         "connection",
+@@ -136,7 +137,7 @@ class MyRequestSearchAPIView(APIView):
+ 
+ 
+ class MyRequestCreateAPIView(APIView):
+-    """#C  POST /api/v1/customer/requests/create/  {"event_type_id", "event_date", "city_id", "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, ...}  -> new DRAFT request. venue_pincode is required before submit."""
++    """#C  POST /api/v1/customer/requests/create/  {"event_type_id", "event_date", "city_id", "venue_type_id"?, "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, ...}  -> new DRAFT request. venue_pincode is required before submit."""
+ 
+     permission_classes = [IsCustomer]
+ 
+@@ -476,7 +477,7 @@ class AdminRequestChangeStatusAPIView(APIView):
+ 
+ 
+ class AdminRequestUpdateAPIView(APIView):
+-    """#A  POST /api/v1/admin/requests/update/  {"id", "event_date"?, "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, "guest_count"?, "note"}"""
++    """#A  POST /api/v1/admin/requests/update/  {"id", "event_date"?, "venue_type_id"?, "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, "guest_count"?, "note"}"""
+ 
+     permission_classes = [IsAdmin]
+ 
+diff --git a/events/migrations/0005_batch11_venue_type.py b/events/migrations/0005_batch11_venue_type.py
+new file mode 100644
+index 0000000..24f7038
+--- /dev/null
++++ b/events/migrations/0005_batch11_venue_type.py
+@@ -0,0 +1,36 @@
++# Generated by Django 6.1.3 on 2026-12-11 08:05
++
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ("events", "0004_batch10_move_locations_out"),
++    ]
++
++    operations = [
++        migrations.CreateModel(
++            name="VenueType",
++            fields=[
++                (
++                    "id",
++                    models.BigAutoField(
++                        auto_created=True,
++                        primary_key=True,
++                        serialize=False,
++                        verbose_name="ID",
++                    ),
++                ),
++                ("name", models.CharField(max_length=100, unique=True)),
++                ("icon", models.CharField(blank=True, max_length=100)),
++                ("sort_order", models.PositiveIntegerField(default=0)),
++                ("is_active", models.BooleanField(default=True)),
++                ("created_at", models.DateTimeField(auto_now_add=True)),
++                ("updated_at", models.DateTimeField(auto_now=True)),
++            ],
++            options={
++                "ordering": ["sort_order", "name"],
++            },
++        ),
++    ]
+diff --git a/events/models.py b/events/models.py
+index 6ade839..1c6761e 100644
+--- a/events/models.py
++++ b/events/models.py
+@@ -1,6 +1,7 @@
+ """
+ Catalog master data, managed by admin and read by everyone:
+-Category (Photography, Band...) and EventType (Marriage, Birthday...).
++Category (Photography, Band...), EventType (Marriage, Birthday...) and
++VenueType (Banquet hall, Lawn...; batch 11, created by admin only, no seed data).
+ The location master (State -> City -> Pincode) lives in the locations app.
+ """
+ from django.db import models
+@@ -36,3 +37,20 @@ class EventType(models.Model):
+ 
+     def __str__(self):
+         return self.name
++
++
++class VenueType(models.Model):
++    """Kind of venue (Banquet hall, Lawn, Hotel...). Admin creates them; optional on event requests."""
++
++    name = models.CharField(max_length=100, unique=True)
++    icon = models.CharField(max_length=100, blank=True)
++    sort_order = models.PositiveIntegerField(default=0)
++    is_active = models.BooleanField(default=True)
++    created_at = models.DateTimeField(auto_now_add=True)
++    updated_at = models.DateTimeField(auto_now=True)
++
++    class Meta:
++        ordering = ["sort_order", "name"]
++
++    def __str__(self):
++        return self.name
+diff --git a/events/serializers.py b/events/serializers.py
+index 3277ba5..0d886db 100644
+--- a/events/serializers.py
++++ b/events/serializers.py
+@@ -21,6 +21,13 @@ class EventTypeSerializer(serializers.Serializer):
+     sort_order = serializers.IntegerField(read_only=True)
+ 
+ 
++class VenueTypeSerializer(serializers.Serializer):
++    id = serializers.IntegerField(read_only=True)
++    name = serializers.CharField(read_only=True)
++    icon = serializers.CharField(read_only=True)
++    sort_order = serializers.IntegerField(read_only=True)
++
++
+ class AdminCategorySerializer(CategorySerializer):
+     is_active = serializers.BooleanField(read_only=True)
+     created_at = serializers.DateTimeField(read_only=True)
+@@ -33,6 +40,12 @@ class AdminEventTypeSerializer(EventTypeSerializer):
+     updated_at = serializers.DateTimeField(read_only=True)
+ 
+ 
++class AdminVenueTypeSerializer(VenueTypeSerializer):
++    is_active = serializers.BooleanField(read_only=True)
++    created_at = serializers.DateTimeField(read_only=True)
++    updated_at = serializers.DateTimeField(read_only=True)
++
++
+ # ---------------------------------------------------------------------------
+ # Input (admin create / update). PATCH uses partial=True.
+ # ---------------------------------------------------------------------------
+@@ -56,3 +69,13 @@ class EventTypeInputSerializer(serializers.Serializer):
+ 
+     def validate_name(self, value):
+         return value.strip()
++
++
++class VenueTypeInputSerializer(serializers.Serializer):
++    name = serializers.CharField(max_length=100)
++    icon = serializers.CharField(max_length=100, required=False, allow_blank=True)
++    sort_order = serializers.IntegerField(min_value=0, required=False)
++    is_active = serializers.BooleanField(required=False)
++
++    def validate_name(self, value):
++        return value.strip()
+diff --git a/events/ui_instructions/admin.txt b/events/ui_instructions/admin.txt
+index c667b44..7234e25 100644
+--- a/events/ui_instructions/admin.txt
++++ b/events/ui_instructions/admin.txt
+@@ -6,7 +6,7 @@ Base URL: https://<your-domain>/api/v1
+ Send: Authorization: Bearer <admin access token>
+ Ids are never in the URL: send {"id": ...} in the JSON body.
+ 
+-Three master-data screens with the same 5 APIs: Categories, Event types, Cities.
++Four master-data screens with the same 5 APIs: Categories, Event types, Venue types, Cities.
+ Admin lists show active AND inactive items. Every change is saved in the audit log.
+ 
+ CATEGORIES
+@@ -22,6 +22,13 @@ EVENT TYPES
+   Same 5 APIs under /admin/catalog/event-types/
+   Fields: {"name"*, "icon", "sort_order", "is_active"}
+ 
++VENUE TYPES  (batch 11)
++  Same 5 APIs under /admin/catalog/venue-types/   (list is GET /admin/catalog/venue-types/)
++  Fields: {"name"*, "icon", "sort_order", "is_active"}
++  -> {"id", "name", "icon", "sort_order", "is_active", "created_at", "updated_at"}
++  Examples: Banquet hall, Lawn, Hotel, Farmhouse, Home. Nothing is seeded: admin adds every venue type.
++  Name is unique (any letter case). Delete gives 409 while a request uses it: set is_active=false instead.
++
+ LOCATION MASTER: STATES -> CITIES -> PINCODES  (batch 7)
+   Load order for a new setup: states, then cities, then pincodes.
+   "python manage.py seed_catalog" already adds all 36 states / UTs with GST codes.
+diff --git a/events/ui_instructions/customer.txt b/events/ui_instructions/customer.txt
+index e147772..3c6335b 100644
+--- a/events/ui_instructions/customer.txt
++++ b/events/ui_instructions/customer.txt
+@@ -13,6 +13,11 @@ These APIs are public (no token needed). Cache the result for the session.
+    -> [{"id", "name", "icon", "sort_order"}]
+    Use: "What are you planning?" picker (Marriage, Birthday...).
+ 
++2b. GET /catalog/venue-types/   (batch 11)
++   -> [{"id", "name", "icon", "sort_order"}]
++   Use: optional "Venue type" picker on the event form (Banquet hall, Lawn...).
++   Can be an empty list until admin adds venue types: then hide the picker.
++
+ LOCATION DROPDOWNS (batch 7)
+ 
+ 3. GET /catalog/states/
+diff --git a/events/urls.py b/events/urls.py
+index 7cfe917..b82b337 100644
+--- a/events/urls.py
++++ b/events/urls.py
+@@ -1,5 +1,5 @@
+ """
+-Catalog URLs (categories, event types). Mounted under /api/v1/ in config/urls.py.
++Catalog URLs (categories, event types, venue types). Mounted under /api/v1/ in config/urls.py.
+ The location URLs (states, cities, pincodes) are in locations/urls.py.
+ 
+ #A = admin   #S = supplier   #C = customer
+@@ -12,6 +12,7 @@ urlpatterns = [
+     # ---- Public (#S #C) ----------------------------------------------------
+     path("catalog/categories/", views.CategoryListAPIView.as_view(), name="catalog-categories"),
+     path("catalog/event-types/", views.EventTypeListAPIView.as_view(), name="catalog-event-types"),
++    path("catalog/venue-types/", views.VenueTypeListAPIView.as_view(), name="catalog-venue-types"),
+ 
+     # ---- #A admin (id goes in the JSON body) -------------------------------
+     path("admin/catalog/categories/", views.AdminCategoryListAPIView.as_view(), name="admin-categories"),
+@@ -25,4 +26,10 @@ urlpatterns = [
+     path("admin/catalog/event-types/detail/", views.AdminEventTypeDetailAPIView.as_view(), name="admin-event-type-detail"),
+     path("admin/catalog/event-types/update/", views.AdminEventTypeUpdateAPIView.as_view(), name="admin-event-type-update"),
+     path("admin/catalog/event-types/delete/", views.AdminEventTypeDeleteAPIView.as_view(), name="admin-event-type-delete"),
++
++    path("admin/catalog/venue-types/", views.AdminVenueTypeListAPIView.as_view(), name="admin-venue-types"),
++    path("admin/catalog/venue-types/create/", views.AdminVenueTypeCreateAPIView.as_view(), name="admin-venue-type-create"),
++    path("admin/catalog/venue-types/detail/", views.AdminVenueTypeDetailAPIView.as_view(), name="admin-venue-type-detail"),
++    path("admin/catalog/venue-types/update/", views.AdminVenueTypeUpdateAPIView.as_view(), name="admin-venue-type-update"),
++    path("admin/catalog/venue-types/delete/", views.AdminVenueTypeDeleteAPIView.as_view(), name="admin-venue-type-delete"),
+ ]
+diff --git a/events/views.py b/events/views.py
+index 617b37d..8bb6232 100644
+--- a/events/views.py
++++ b/events/views.py
+@@ -1,5 +1,5 @@
+ """
+-Catalog APIs: categories and event types.
++Catalog APIs: categories, event types and venue types (batch 11).
+ The location master (states, cities, pincodes) is in the locations app.
+ 
+ #A = admin   #S = supplier   #C = customer
+@@ -20,7 +20,7 @@ from common.admin_crud import (
+     CatalogAdminUpdateAPIView,
+ )
+ 
+-from .models import Category, EventType
++from .models import Category, EventType, VenueType
+ from .serializers import (
+     AdminCategorySerializer,
+     AdminEventTypeSerializer,
+@@ -28,6 +28,9 @@ from .serializers import (
+     CategorySerializer,
+     EventTypeInputSerializer,
+     EventTypeSerializer,
++    AdminVenueTypeSerializer,
++    VenueTypeInputSerializer,
++    VenueTypeSerializer,
+ )
+ 
+ 
+@@ -57,9 +60,20 @@ class EventTypeListAPIView(APIView):
+         return Response(EventTypeSerializer(event_types, many=True).data)
+ 
+ 
++class VenueTypeListAPIView(APIView):
++    """#C  GET /api/v1/catalog/venue-types/  -> active venue types (empty until admin adds some)."""
++
++    authentication_classes = []
++    permission_classes = [AllowAny]
++
++    def get(self, request):
++        venue_types = VenueType.objects.filter(is_active=True)
++        return Response(VenueTypeSerializer(venue_types, many=True).data)
++
++
+ # ===========================================================================
+ # Admin management  (#A)
+-# Same 5 APIs for categories and event types (see common/admin_crud.py).
++# Same 5 APIs for categories, event types and venue types (see common/admin_crud.py).
+ # ===========================================================================
+ 
+ # ---- Categories -----------------------------------------------------------
+@@ -118,3 +132,32 @@ class AdminEventTypeUpdateAPIView(EventTypeAdminMixin, CatalogAdminUpdateAPIView
+ 
+ class AdminEventTypeDeleteAPIView(EventTypeAdminMixin, CatalogAdminDeleteAPIView):
+     """#A  POST /api/v1/admin/catalog/event-types/delete/   {"id"}"""
++
++
++# ---- Venue types (batch 11) -----------------------------------------------
++
++class VenueTypeAdminMixin:
++    model = VenueType
++    output_serializer = AdminVenueTypeSerializer
++    input_serializer = VenueTypeInputSerializer
++    log_name = "venue_type"
++
++
++class AdminVenueTypeListAPIView(VenueTypeAdminMixin, CatalogAdminListAPIView):
++    """#A  GET  /api/v1/admin/catalog/venue-types/"""
++
++
++class AdminVenueTypeCreateAPIView(VenueTypeAdminMixin, CatalogAdminCreateAPIView):
++    """#A  POST /api/v1/admin/catalog/venue-types/create/"""
++
++
++class AdminVenueTypeDetailAPIView(VenueTypeAdminMixin, CatalogAdminDetailAPIView):
++    """#A  POST /api/v1/admin/catalog/venue-types/detail/   {"id"}"""
++
++
++class AdminVenueTypeUpdateAPIView(VenueTypeAdminMixin, CatalogAdminUpdateAPIView):
++    """#A  POST /api/v1/admin/catalog/venue-types/update/   {"id", ...}"""
++
++
++class AdminVenueTypeDeleteAPIView(VenueTypeAdminMixin, CatalogAdminDeleteAPIView):
++    """#A  POST /api/v1/admin/catalog/venue-types/delete/   {"id"}  (409 while used by a request)"""
+diff --git a/scripts/test_all.py b/scripts/test_all.py
+index 7d70628..b18e4ff 100644
+--- a/scripts/test_all.py
++++ b/scripts/test_all.py
+@@ -11,7 +11,7 @@ import sys
+ from pathlib import Path
+ 
+ SCRIPTS = Path(__file__).resolve().parent
+-BATCHES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
++BATCHES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+ 
+ 
+ def main():
+diff --git a/scripts/test_batch_11.py b/scripts/test_batch_11.py
+new file mode 100644
+index 0000000..a88ad61
+--- /dev/null
++++ b/scripts/test_batch_11.py
+@@ -0,0 +1,314 @@
++"""
++Batch 11 tests: venue type master + optional venue type on event requests
++  1. admin manages venue types (5 APIs): duplicate names refused, delete refused while in use
++  2. public GET catalog/venue-types/ shows only active ones (empty until admin adds some)
++  3. customer create / update / detail accept and return an optional venue_type; null clears it
++  4. inactive or unknown venue types are refused; submit works without a venue type
++  5. admin requests/update/ sets or clears it, detail returns it
++  6. supplier lead detail shows the venue type name
++  7. the admin requests CSV export has a venue_type column
++
++Run from the project folder (where manage.py is):
++
++    python scripts/test_batch_11.py
++
++To run every batch one after another:   python scripts/test_all.py
++"""
++import os
++import shutil
++import sys
++import tempfile
++import unittest
++from datetime import timedelta
++from pathlib import Path
++
++BASE_DIR = Path(__file__).resolve().parent.parent
++sys.path.insert(0, str(BASE_DIR))
++os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
++
++import django  # noqa: E402
++
++django.setup()
++
++from django.core.cache import cache  # noqa: E402
++from django.test import TestCase, override_settings  # noqa: E402
++from django.utils import timezone  # noqa: E402
++from rest_framework.test import APIClient  # noqa: E402
++
++from accounts.models import CustomerProfile, SupplierProfile, User  # noqa: E402
++from event_requests.models import EventRequest, Lead  # noqa: E402
++from events.models import Category, EventType, VenueType  # noqa: E402
++from locations.models import City, Pincode, State  # noqa: E402
++
++API = "/api/v1"
++PASSWORD = "Str0ng!Passw0rd"
++
++TEST_MEDIA_ROOT = tempfile.mkdtemp(prefix="event_test_media_")
++LOCAL_STORAGE = {
++    "default": {
++        "BACKEND": "django.core.files.storage.FileSystemStorage",
++        "OPTIONS": {"location": TEST_MEDIA_ROOT, "base_url": "/media/", "allow_overwrite": True},
++    },
++    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
++}
++
++
++# ---------------------------------------------------------------------------
++# Helpers
++# ---------------------------------------------------------------------------
++
++def client_for(user):
++    client = APIClient()
++    response = client.post(f"{API}/auth/login/", {"email": user.email, "password": PASSWORD}, format="json")
++    assert response.status_code == 200, response.data
++    client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
++    return client
++
++
++def future(days=30):
++    return (timezone.localdate() + timedelta(days=days)).isoformat()
++
++
++def csv_text(response):
++    return b"".join(response.streaming_content).decode("utf-8-sig")
++
++
++@override_settings(STORAGES=LOCAL_STORAGE, MEDIA_ROOT=TEST_MEDIA_ROOT)
++class BaseTest(TestCase):
++    def setUp(self):
++        cache.clear()
++        mh = State.objects.create(name="Maharashtra", code="MH", gst_code="27")
++        self.pune = City.objects.create(name="Pune", state=mh)
++        Pincode.objects.create(code="411045", city=self.pune, area_name="Baner")
++        self.photography = Category.objects.create(name="Photography")
++        self.marriage = EventType.objects.create(name="Marriage")
++
++        self.admin_user = User.objects.create_superuser(email="admin@test.com", password=PASSWORD)
++        self.customer_user = User.objects.create_user(
++            email="customer@test.com", password=PASSWORD, role=User.Role.CUSTOMER, phone="+919811111111",
++        )
++        CustomerProfile.objects.create(user=self.customer_user, full_name="Priya Shah")
++        self.admin = client_for(self.admin_user)
++        self.customer = client_for(self.customer_user)
++        self.anon = APIClient()
++        cache.clear()
++
++    def new_venue_type(self, name="Banquet hall", **extra):
++        response = self.admin.post(f"{API}/admin/catalog/venue-types/create/", {"name": name, **extra}, format="json")
++        self.assertEqual(response.status_code, 201, response.data)
++        return response.data
++
++    def create_request(self, **extra):
++        body = {"event_type_id": self.marriage.id, "event_date": future(), "city_id": self.pune.id, **extra}
++        return self.customer.post(f"{API}/customer/requests/create/", body, format="json")
++
++
++# ===========================================================================
++# 1-2. Venue type master
++# ===========================================================================
++
++class VenueTypeMasterTests(BaseTest):
++    def test_nothing_is_seeded(self):
++        self.assertEqual(self.anon.get(f"{API}/catalog/venue-types/").data, [])
++        self.assertEqual(self.admin.get(f"{API}/admin/catalog/venue-types/").data, [])
++
++    def test_admin_crud(self):
++        created = self.new_venue_type("  Lawn ", icon="park", sort_order=2)
++        self.assertEqual((created["name"], created["icon"], created["sort_order"], created["is_active"]),
++                         ("Lawn", "park", 2, True))
++        venue_id = created["id"]
++
++        detail = self.admin.post(f"{API}/admin/catalog/venue-types/detail/", {"id": venue_id}, format="json")
++        self.assertEqual(detail.data["name"], "Lawn")
++
++        updated = self.admin.post(f"{API}/admin/catalog/venue-types/update/",
++                                  {"id": venue_id, "name": "Open lawn"}, format="json")
++        self.assertEqual(updated.status_code, 200)
++        self.assertEqual((updated.data["name"], updated.data["icon"]), ("Open lawn", "park"))
++
++        deleted = self.admin.post(f"{API}/admin/catalog/venue-types/delete/", {"id": venue_id}, format="json")
++        self.assertEqual(deleted.status_code, 200)
++        self.assertFalse(VenueType.objects.exists())
++
++    def test_duplicate_name_refused(self):
++        self.new_venue_type("Hotel")
++        response = self.admin.post(f"{API}/admin/catalog/venue-types/create/", {"name": "hotel"}, format="json")
++        self.assertEqual(response.status_code, 400)
++        self.assertIn("name", response.data["errors"])
++
++    def test_delete_refused_while_used(self):
++        venue = self.new_venue_type()
++        self.assertEqual(self.create_request(venue_type_id=venue["id"]).status_code, 201)
++        response = self.admin.post(f"{API}/admin/catalog/venue-types/delete/", {"id": venue["id"]}, format="json")
++        self.assertEqual(response.status_code, 409)
++        self.assertTrue(VenueType.objects.filter(pk=venue["id"]).exists())
++
++    def test_public_list_only_active_and_sorted(self):
++        self.new_venue_type("Lawn", sort_order=2)
++        self.new_venue_type("Banquet hall", sort_order=1)
++        self.new_venue_type("Old", is_active=False)
++        response = self.anon.get(f"{API}/catalog/venue-types/")
++        self.assertEqual(response.status_code, 200)
++        self.assertEqual([row["name"] for row in response.data], ["Banquet hall", "Lawn"])
++        self.assertEqual(set(response.data[0]), {"id", "name", "icon", "sort_order"})
++        self.assertEqual(len(self.admin.get(f"{API}/admin/catalog/venue-types/").data), 3)
++
++    def test_only_admin_can_manage(self):
++        for client in (self.customer, self.anon):
++            self.assertIn(client.get(f"{API}/admin/catalog/venue-types/").status_code, (401, 403))
++            response = client.post(f"{API}/admin/catalog/venue-types/create/", {"name": "X"}, format="json")
++            self.assertIn(response.status_code, (401, 403))
++
++
++# ===========================================================================
++# 3-4. Customer requests
++# ===========================================================================
++
++class CustomerRequestTests(BaseTest):
++    def test_optional_on_create(self):
++        response = self.create_request()
++        self.assertEqual(response.status_code, 201, response.data)
++        self.assertIsNone(response.data["venue_type"])
++
++    def test_create_update_clear(self):
++        hall = self.new_venue_type("Banquet hall")
++        lawn = self.new_venue_type("Lawn")
++        created = self.create_request(venue_type_id=hall["id"])
++        self.assertEqual(created.data["venue_type"], {"id": hall["id"], "name": "Banquet hall"})
++        request_id = created.data["id"]
++
++        updated = self.customer.post(f"{API}/customer/requests/update/",
++                                     {"id": request_id, "venue_type_id": lawn["id"]}, format="json")
++        self.assertEqual(updated.status_code, 200, updated.data)
++        self.assertEqual(updated.data["venue_type"]["name"], "Lawn")
++
++        detail = self.customer.post(f"{API}/customer/requests/detail/", {"id": request_id}, format="json")
++        self.assertEqual(detail.data["venue_type"]["id"], lawn["id"])
++
++        cleared = self.customer.post(f"{API}/customer/requests/update/",
++                                     {"id": request_id, "venue_type_id": None}, format="json")
++        self.assertIsNone(cleared.data["venue_type"])
++        self.assertIsNone(EventRequest.objects.get(pk=request_id).venue_type_id)
++
++    def test_inactive_or_unknown_refused(self):
++        old = self.new_venue_type("Old", is_active=False)
++        for bad_id in (old["id"], 99999):
++            response = self.create_request(venue_type_id=bad_id)
++            self.assertEqual(response.status_code, 400)
++            self.assertIn("venue_type_id", response.data["errors"])
++
++    def test_submit_without_venue_type(self):
++        request_id = self.create_request(venue_pincode="411045").data["id"]
++        self.customer.post(f"{API}/customer/requests/items/add/",
++                           {"request_id": request_id, "category_id": self.photography.id}, format="json")
++        response = self.customer.post(f"{API}/customer/requests/submit/", {"id": request_id}, format="json")
++        self.assertEqual(response.status_code, 200, response.data)
++        self.assertEqual(response.data["status"], "SUBMITTED")
++
++
++# ===========================================================================
++# 5-7. Admin, supplier, export
++# ===========================================================================
++
++class AdminSupplierExportTests(BaseTest):
++    def submitted_request(self, venue_type=None):
++        event_request = EventRequest.objects.create(
++            customer=self.customer_user, event_type=self.marriage, event_date=timezone.localdate() + timedelta(days=30),
++            city=self.pune, venue="Royal Hall", venue_pincode="411045", guest_count=200,
++            status=EventRequest.Status.SUBMITTED, submitted_at=timezone.now(), venue_type=venue_type,
++        )
++        event_request.items.create(category=self.photography)
++        return event_request
++
++    def test_admin_update_and_detail(self):
++        hall = VenueType.objects.create(name="Banquet hall")
++        event_request = self.submitted_request()
++        response = self.admin.post(f"{API}/admin/requests/update/",
++                                   {"id": event_request.id, "venue_type_id": hall.id, "note": "Customer called"},
++                                   format="json")
++        self.assertEqual(response.status_code, 200, response.data)
++        self.assertEqual(response.data["venue_type"], {"id": hall.id, "name": "Banquet hall"})
++
++        detail = self.admin.post(f"{API}/admin/requests/detail/", {"id": event_request.id}, format="json")
++        self.assertEqual(detail.data["venue_type"]["name"], "Banquet hall")
++
++        cleared = self.admin.post(f"{API}/admin/requests/update/",
++                                  {"id": event_request.id, "venue_type_id": None, "note": "Not sure yet"},
++                                  format="json")
++        self.assertIsNone(cleared.data["venue_type"])
++
++        hall.is_active = False
++        hall.save()
++        refused = self.admin.post(f"{API}/admin/requests/update/",
++                                  {"id": event_request.id, "venue_type_id": hall.id, "note": "x"}, format="json")
++        self.assertEqual(refused.status_code, 400)
++        self.assertIn("venue_type_id", refused.data["errors"])
++
++    def test_supplier_lead_detail(self):
++        supplier_user = User.objects.create_user(
++            email="supplier@test.com", password=PASSWORD, role=User.Role.SUPPLIER, phone="+919822222222",
++        )
++        supplier = SupplierProfile.objects.create(
++            user=supplier_user, business_name="Snap Studio", city=self.pune, pincode="411045",
++            approval_status=SupplierProfile.ApprovalStatus.APPROVED,
++        )
++        supplier_client = client_for(supplier_user)
++        leads = []
++        for venue_type in (VenueType.objects.create(name="Lawn"), None):
++            event_request = self.submitted_request(venue_type)
++            leads.append(Lead.objects.create(request_item=event_request.items.get(), supplier=supplier,
++                                             expires_at=timezone.now() + timedelta(days=1)))
++
++        with_type = supplier_client.post(f"{API}/supplier/leads/detail/", {"id": leads[0].id}, format="json")
++        self.assertEqual(with_type.status_code, 200, with_type.data)
++        self.assertEqual(with_type.data["venue_type"], "Lawn")
++        without = supplier_client.post(f"{API}/supplier/leads/detail/", {"id": leads[1].id}, format="json")
++        self.assertIsNone(without.data["venue_type"])
++
++    def test_requests_export_has_venue_type(self):
++        self.submitted_request(VenueType.objects.create(name="Farmhouse"))
++        self.submitted_request()
++        response = self.admin.post(f"{API}/admin/exports/requests/", {}, format="json")
++        self.assertEqual(response.status_code, 200)
++        lines = csv_text(response).strip().splitlines()
++        header = lines[0].split(",")
++        column = header.index("venue_type")
++        self.assertEqual(header[column + 1], "venue_pincode")
++        values = sorted(line.split(",")[column] for line in lines[1:])
++        self.assertEqual(values, ["", "Farmhouse"])
++
++
++# ===========================================================================
++# Runner
++# ===========================================================================
++
++def run():
++    import logging
++
++    from django.test.runner import DiscoverRunner
++
++    for name in ("django.request", "payments", "celery", "kombu", "notifications", "config.housekeeping"):
++        logging.getLogger(name).setLevel(logging.CRITICAL)  # hide expected warnings
++    keepdb = "--keepdb" in sys.argv
++    runner = DiscoverRunner(verbosity=2, interactive=False, keepdb=keepdb)
++    suite = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__])
++
++    runner.setup_test_environment()
++    old_config = runner.setup_databases()
++    try:
++        result = runner.run_suite(suite)
++    finally:
++        runner.teardown_databases(old_config)
++        runner.teardown_test_environment()
++        shutil.rmtree(TEST_MEDIA_ROOT, ignore_errors=True)
++
++    failed = len(result.failures) + len(result.errors)
++    print("\n" + "=" * 60)
++    print(f"BATCH 11 RESULT: {result.testsRun - failed}/{result.testsRun} passed")
++    print("ALL TESTS PASSED" if failed == 0 else f"{failed} TEST(S) FAILED - paste this output back")
++    print("=" * 60)
++    sys.exit(0 if failed == 0 else 1)
++
++
++if __name__ == "__main__":
++    run()

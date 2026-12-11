@@ -108,7 +108,7 @@ CSV EXPORTS  (the answer is a file, not JSON)
   POST /admin/exports/users/        {"role": "CUSTOMER|SUPPLIER|ADMIN", "date_from", "date_to"}
   POST /admin/exports/suppliers/    {"status": "PENDING|APPROVED|REJECTED|BLOCKED", "date_from", "date_to"}
   POST /admin/exports/payments/     {"status": "CREATED|PAID|FAILED|EXPIRED", "date_from", "date_to"}
-  POST /admin/exports/requests/     {"status", "date_from", "date_to"}   (submit date)
+  POST /admin/exports/requests/     {"status", "date_from", "date_to"}   (submit date; has a venue_type column since batch 11)
   POST /admin/exports/audit-logs/   {"date_from", "date_to"}
   Frontend: send with responseType "blob" and save it using the file name from the
   Content-Disposition header (e.g. payments-20261202-1730.csv). Opens in Excel.

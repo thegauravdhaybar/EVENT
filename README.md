@@ -83,6 +83,7 @@ Razorpay and S3 are faked in tests, so no keys or internet are needed.
 | test_batch_10.py | one sign-up, apply as supplier, supplier on the customer side, no leads on own request, locations app |
 | test_batch_8.py | load_pincodes (India Post directory), seed_demo (demo logins + data, clear, refuses on live) |
 | test_batch_7.py | location master: states, cities, pincodes, bulk insert + CSV upload + sample, venue address, profile city + pincode, site-wide state/city filter |
+| test_batch_11.py | venue type master (admin CRUD, public list), optional venue type on event requests, supplier lead, CSV export |
 
 ## 3. Project layout
 
@@ -92,7 +93,7 @@ config/          settings (all from .env), urls, housekeeping (time-based jobs w
 common/          storage/s3.py (file storage), permissions.py (roles), exceptions.py (error format),
                  admin_crud.py (shared admin list/create/detail/update/delete views for master data)
 accounts/        users, login (JWT), OTP, profiles, profile photo, supplier KYC, admin user/supplier review
-events/          catalog: categories, event types
+events/          catalog: categories, event types, venue types
 locations/       location master (states -> cities -> pincodes), bulk / CSV import, India Post pincode loader
 subscriptions/   plans, supplier subscriptions, reminders, expiry
 listings/        supplier listings, photos/videos, admin approval, public browse
@@ -287,6 +288,8 @@ For push, put the Firebase key at `./secrets/firebase.json` (section 7).
   (browse categories / listing search / listing detail "similar", customer requests, supplier leads,
   admin requests / listings / suppliers). A city outside the given state is a 400.
 - Event requests have `venue` (place name), `venue_address`, `landmark` and `venue_pincode` (required to submit).
+  Since batch 11 they also have an optional `venue_type` from the admin-managed venue type master
+  (`admin/catalog/venue-types/...`, public list `catalog/venue-types/`). Nothing is seeded for venue types.
   Customer and supplier profiles have `city_id` (from the master) and `pincode` (required for suppliers).
 - Pincode check: always 6 digits; when the master knows the pincode it must belong to the chosen city.
   `PINCODE_STRICT=true` also refuses pincodes that are not in the master (switch on once the full list is loaded).

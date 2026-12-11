@@ -45,9 +45,11 @@ FLOW
    POST /admin/requests/notes/add/     {"id", "text"}      internal, customer never sees it
    POST /admin/requests/change-status/ {"id", "status", "note"}  note required for CANCELLED
         Wrong moves give 400 with the reason (e.g. SUBMITTED -> COMPLETED).
-   POST /admin/requests/update/        {"id", "event_date", "venue", "venue_address", "landmark", "venue_pincode",
+   POST /admin/requests/update/        {"id", "event_date", "venue_type_id" (null clears it), "venue", "venue_address", "landmark", "venue_pincode",
                                         "guest_count", "note"*}
         venue_pincode is checked against the request's city (400 errors.venue_pincode).
+        venue_type_id must be an active venue type (400 errors.venue_type_id). Detail returns
+        "venue_type": {"id","name"} or null (batch 11).
         Reschedule / correct details. The note goes to the timeline.
 
 3. FIND SUPPLIERS FOR ONE SERVICE (item)

@@ -25,7 +25,7 @@ LEAD STATUS
 
 2. LEAD PAGE
    POST /supplier/leads/detail/  {"id"}   (opening it marks SENT as VIEWED)
-   -> card fields + {"request_id", "venue" (place name), "venue_pincode", "guest_count", "request_status", "quantity",
+   -> card fields + {"request_id", "venue_type" (name, e.g. "Banquet hall", or null), "venue" (place name), "venue_pincode", "guest_count", "request_status", "quantity",
       "item_notes", "admin_message", "supplier_message", "quoted_price", "decline_reason",
       "connection": null  or  {"id", "connected_at", "agreed_price", "job_done_at",
                                "customer": {"full_name", "email", "phone"},

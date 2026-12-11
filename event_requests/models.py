@@ -36,6 +36,10 @@ class EventRequest(models.Model):
     event_type = models.ForeignKey("events.EventType", on_delete=models.PROTECT, related_name="requests")
     event_date = models.DateField()
     city = models.ForeignKey("locations.City", on_delete=models.PROTECT, related_name="requests")
+    # Batch 11: optional kind of venue (Banquet hall, Lawn...), from the admin-managed master.
+    venue_type = models.ForeignKey(
+        "events.VenueType", on_delete=models.PROTECT, null=True, blank=True, related_name="requests"
+    )
     venue = models.CharField(max_length=255, blank=True)  # place name, e.g. "Royal Banquet Hall"
     venue_address = models.CharField(max_length=500, blank=True)  # street / area
     landmark = models.CharField(max_length=150, blank=True)

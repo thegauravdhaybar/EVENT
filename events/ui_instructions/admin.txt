@@ -6,7 +6,7 @@ Base URL: https://<your-domain>/api/v1
 Send: Authorization: Bearer <admin access token>
 Ids are never in the URL: send {"id": ...} in the JSON body.
 
-Three master-data screens with the same 5 APIs: Categories, Event types, Cities.
+Four master-data screens with the same 5 APIs: Categories, Event types, Venue types, Cities.
 Admin lists show active AND inactive items. Every change is saved in the audit log.
 
 CATEGORIES
@@ -21,6 +21,13 @@ CATEGORIES
 EVENT TYPES
   Same 5 APIs under /admin/catalog/event-types/
   Fields: {"name"*, "icon", "sort_order", "is_active"}
+
+VENUE TYPES  (batch 11)
+  Same 5 APIs under /admin/catalog/venue-types/   (list is GET /admin/catalog/venue-types/)
+  Fields: {"name"*, "icon", "sort_order", "is_active"}
+  -> {"id", "name", "icon", "sort_order", "is_active", "created_at", "updated_at"}
+  Examples: Banquet hall, Lawn, Hotel, Farmhouse, Home. Nothing is seeded: admin adds every venue type.
+  Name is unique (any letter case). Delete gives 409 while a request uses it: set is_active=false instead.
 
 LOCATION MASTER: STATES -> CITIES -> PINCODES  (batch 7)
   Load order for a new setup: states, then cities, then pincodes.

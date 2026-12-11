@@ -1,5 +1,5 @@
 """
-Catalog URLs (categories, event types). Mounted under /api/v1/ in config/urls.py.
+Catalog URLs (categories, event types, venue types). Mounted under /api/v1/ in config/urls.py.
 The location URLs (states, cities, pincodes) are in locations/urls.py.
 
 #A = admin   #S = supplier   #C = customer
@@ -12,6 +12,7 @@ urlpatterns = [
     # ---- Public (#S #C) ----------------------------------------------------
     path("catalog/categories/", views.CategoryListAPIView.as_view(), name="catalog-categories"),
     path("catalog/event-types/", views.EventTypeListAPIView.as_view(), name="catalog-event-types"),
+    path("catalog/venue-types/", views.VenueTypeListAPIView.as_view(), name="catalog-venue-types"),
 
     # ---- #A admin (id goes in the JSON body) -------------------------------
     path("admin/catalog/categories/", views.AdminCategoryListAPIView.as_view(), name="admin-categories"),
@@ -25,4 +26,10 @@ urlpatterns = [
     path("admin/catalog/event-types/detail/", views.AdminEventTypeDetailAPIView.as_view(), name="admin-event-type-detail"),
     path("admin/catalog/event-types/update/", views.AdminEventTypeUpdateAPIView.as_view(), name="admin-event-type-update"),
     path("admin/catalog/event-types/delete/", views.AdminEventTypeDeleteAPIView.as_view(), name="admin-event-type-delete"),
+
+    path("admin/catalog/venue-types/", views.AdminVenueTypeListAPIView.as_view(), name="admin-venue-types"),
+    path("admin/catalog/venue-types/create/", views.AdminVenueTypeCreateAPIView.as_view(), name="admin-venue-type-create"),
+    path("admin/catalog/venue-types/detail/", views.AdminVenueTypeDetailAPIView.as_view(), name="admin-venue-type-detail"),
+    path("admin/catalog/venue-types/update/", views.AdminVenueTypeUpdateAPIView.as_view(), name="admin-venue-type-update"),
+    path("admin/catalog/venue-types/delete/", views.AdminVenueTypeDeleteAPIView.as_view(), name="admin-venue-type-delete"),
 ]

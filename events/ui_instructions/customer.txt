@@ -13,6 +13,11 @@ These APIs are public (no token needed). Cache the result for the session.
    -> [{"id", "name", "icon", "sort_order"}]
    Use: "What are you planning?" picker (Marriage, Birthday...).
 
+2b. GET /catalog/venue-types/   (batch 11)
+   -> [{"id", "name", "icon", "sort_order"}]
+   Use: optional "Venue type" picker on the event form (Banquet hall, Lawn...).
+   Can be an empty list until admin adds venue types: then hide the picker.
+
 LOCATION DROPDOWNS (batch 7)
 
 3. GET /catalog/states/

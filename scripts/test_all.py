@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
-BATCHES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+BATCHES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 
 
 def main():

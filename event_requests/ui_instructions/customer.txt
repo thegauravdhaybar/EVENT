@@ -30,10 +30,13 @@ STATUS (show as a progress bar)
 2. PLAN AN EVENT (step 1: details)
    POST /customer/requests/create/
         {"event_type_id"*, "event_date"* ("2027-02-14", must be in the future), "city_id"*,
+         "venue_type_id" (optional, from GET /catalog/venue-types/; null clears it),
          "venue" (place name, e.g. "Royal Banquet Hall"), "venue_address" (street / area),
          "landmark", "venue_pincode" (6 digits), "guest_count", "budget" ("200000.00"), "notes"}
         Pickers: GET /catalog/event-types/, then State -> City (GET /catalog/states/,
         POST /catalog/cities/search/). POST /catalog/pincodes/lookup/ can fill state + city from the pincode.
+        venue_type_id is optional, also at submit. It must be an active venue type
+        (400 errors.venue_type_id "Choose an active venue type.").
         venue_pincode is optional while DRAFT but REQUIRED to submit (400 errors.venue_pincode).
         When our pincode list knows it, it must belong to the chosen city
         (400 errors.venue_pincode "This pincode is in Mumbai, not Pune.").
@@ -41,7 +44,7 @@ STATUS (show as a progress bar)
 
    Full request (returned by create, detail, update, items/*, submit, cancel, confirm):
      {"id", "event_type", "event_date", "city", "guest_count", "status", "item_count",
-      "venue", "venue_address", "landmark", "venue_pincode", "budget", "notes", "cancel_reason",
+      "venue_type": {"id","name"} or null, "venue", "venue_address", "landmark", "venue_pincode", "budget", "notes", "cancel_reason",
       "items": [{"id", "category": {"id","name"},
                  "preferred_listing": {"id","title","price","price_unit"} or null,
                  "quantity", "notes"}],

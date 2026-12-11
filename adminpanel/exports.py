@@ -114,13 +114,13 @@ def payments_rows(filters):
 def requests_rows(filters):
     requests = in_date_range(
         EventRequest.objects.exclude(status=EventRequest.Status.DRAFT)
-        .select_related("customer", "event_type", "city__state", "assigned_to")
+        .select_related("customer", "event_type", "venue_type", "city__state", "assigned_to")
         .prefetch_related("items__category", "connections"),
         "submitted_at", filters.get("date_from"), filters.get("date_to"),
     ).order_by("id")
     if filters.get("status"):
         requests = requests.filter(status=filters["status"])
-    header = ["id", "customer_email", "event_type", "event_date", "city", "state", "venue_pincode", "guest_count", "budget", "services",
+    header = ["id", "customer_email", "event_type", "event_date", "city", "state", "venue_type", "venue_pincode", "guest_count", "budget", "services",
               "status", "assigned_to", "connections", "submitted_at", "first_response_at", "completed_at",
               "cancel_reason"]
 
@@ -129,6 +129,7 @@ def requests_rows(filters):
             services = ", ".join(item.category.name for item in event_request.items.all())
             yield [event_request.id, event_request.customer.email, event_request.event_type.name,
                    event_request.event_date, event_request.city.name, event_request.city.state.name,
+                   event_request.venue_type.name if event_request.venue_type else "",
                    event_request.venue_pincode, event_request.guest_count,
                    event_request.budget, services, event_request.status,
                    event_request.assigned_to.email if event_request.assigned_to else "",

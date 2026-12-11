@@ -65,7 +65,7 @@ def page_response(queryset, serializer_class, filters, request):
 
 def request_queryset():
     """Requests with what the customer screens need."""
-    return EventRequest.objects.select_related("event_type", "city__state", "customer").prefetch_related(
+    return EventRequest.objects.select_related("event_type", "venue_type", "city__state", "customer").prefetch_related(
         "items__category",
         "items__preferred_listing",
         "connections__supplier__user",
@@ -89,6 +89,7 @@ def lead_queryset():
         "listing",
         "request_item__category",
         "request_item__request__event_type",
+        "request_item__request__venue_type",
         "request_item__request__city__state",
         "request_item__request__customer__customer_profile",
         "connection",
@@ -136,7 +137,7 @@ class MyRequestSearchAPIView(APIView):
 
 
 class MyRequestCreateAPIView(APIView):
-    """#C  POST /api/v1/customer/requests/create/  {"event_type_id", "event_date", "city_id", "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, ...}  -> new DRAFT request. venue_pincode is required before submit."""
+    """#C  POST /api/v1/customer/requests/create/  {"event_type_id", "event_date", "city_id", "venue_type_id"?, "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, ...}  -> new DRAFT request. venue_pincode is required before submit."""
 
     permission_classes = [IsCustomer]
 
@@ -476,7 +477,7 @@ class AdminRequestChangeStatusAPIView(APIView):
 
 
 class AdminRequestUpdateAPIView(APIView):
-    """#A  POST /api/v1/admin/requests/update/  {"id", "event_date"?, "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, "guest_count"?, "note"}"""
+    """#A  POST /api/v1/admin/requests/update/  {"id", "event_date"?, "venue_type_id"?, "venue"?, "venue_address"?, "landmark"?, "venue_pincode"?, "guest_count"?, "note"}"""
 
     permission_classes = [IsAdmin]
 

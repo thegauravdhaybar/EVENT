@@ -3,7 +3,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from common.storage.s3 import file_url
-from events.models import Category, EventType
+from events.models import Category, EventType, VenueType
 from locations.models import City
 from locations.services import LocationFilterInputSerializer, check_pincode
 
@@ -105,6 +105,7 @@ class RequestCardSerializer(serializers.Serializer):
 
 
 class RequestDetailSerializer(RequestCardSerializer):
+    venue_type = NamedItemSerializer(read_only=True, allow_null=True)  # null when not chosen
     venue = serializers.CharField(read_only=True)
     venue_address = serializers.CharField(read_only=True)
     landmark = serializers.CharField(read_only=True)
@@ -235,6 +236,7 @@ class SupplierLeadCardSerializer(serializers.Serializer):
 
 class SupplierLeadDetailSerializer(SupplierLeadCardSerializer):
     request_id = serializers.IntegerField(source="request_item.request_id", read_only=True)
+    venue_type = serializers.CharField(source="request_item.request.venue_type.name", read_only=True, default=None)
     venue = serializers.CharField(source="request_item.request.venue", read_only=True)
     venue_pincode = serializers.CharField(source="request_item.request.venue_pincode", read_only=True)
     guest_count = serializers.IntegerField(source="request_item.request.guest_count", read_only=True)
@@ -277,12 +279,20 @@ class PageInputSerializer(serializers.Serializer):
     page_size = serializers.IntegerField(required=False, min_value=1, max_value=100, default=20)
 
 
+def check_venue_type(value):
+    """venue_type_id is optional: null is fine, otherwise it must be an active venue type."""
+    if value is not None and not VenueType.objects.filter(pk=value, is_active=True).exists():
+        raise serializers.ValidationError("Choose an active venue type.")
+    return value
+
+
 class RequestInputSerializer(serializers.Serializer):
     """Customer create (required fields) and update (partial=True)."""
 
     event_type_id = serializers.IntegerField(min_value=1)
     event_date = serializers.DateField()
     city_id = serializers.IntegerField(min_value=1)
+    venue_type_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)  # optional; null clears it
     venue = serializers.CharField(max_length=255, required=False, allow_blank=True)
     venue_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
     landmark = serializers.CharField(max_length=150, required=False, allow_blank=True)
@@ -300,6 +310,9 @@ class RequestInputSerializer(serializers.Serializer):
         if not City.objects.filter(pk=value, is_active=True).exists():
             raise serializers.ValidationError("Choose an active city.")
         return value
+
+    def validate_venue_type_id(self, value):
+        return check_venue_type(value)
 
     def validate_event_date(self, value):
         if value <= timezone.localdate():
@@ -362,12 +375,16 @@ class AdminRequestUpdateInputSerializer(serializers.Serializer):
 
     id = serializers.IntegerField(min_value=1)
     event_date = serializers.DateField(required=False)
+    venue_type_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)  # null clears it
     venue = serializers.CharField(max_length=255, required=False, allow_blank=True)
     venue_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
     landmark = serializers.CharField(max_length=150, required=False, allow_blank=True)
     venue_pincode = serializers.CharField(max_length=6, required=False, allow_blank=True)
     guest_count = serializers.IntegerField(min_value=1, max_value=100000, required=False)
     note = serializers.CharField(max_length=1000)
+
+    def validate_venue_type_id(self, value):
+        return check_venue_type(value)
 
     def validate_event_date(self, value):
         if value <= timezone.localdate():

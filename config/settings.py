@@ -50,7 +50,10 @@ if not DEBUG and (len(SECRET_KEY) < 50 or SECRET_KEY.startswith(("change-me", "d
         "DJANGO_SECRET_KEY is too weak for DJANGO_DEBUG=false. Generate one with: "
         'python -c "import secrets; print(secrets.token_urlsafe(50))"'
     )
-ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+# ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+ALLOWED_HOSTS = ['*']
+CORS_ALLOW_ALL_ORIGINS = True
+
 
 CORS_ALLOW_HEADERS = (*default_headers, "ngrok-skip-browser-warning")
 
