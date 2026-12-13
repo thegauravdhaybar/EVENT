@@ -9,6 +9,8 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    path("pub/subscription/plans/", views.PublicSubscriptionPlanListAPIView.as_view(), name="public-subscription-plans"),
+    
     # ---- #S supplier --------------------------------------------------------
     path("subscriptions/plans/", views.PlanListAPIView.as_view(), name="subscription-plans"),
     path("supplier/subscription/", views.MySubscriptionAPIView.as_view(), name="supplier-subscription"),
