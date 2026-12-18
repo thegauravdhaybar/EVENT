@@ -19,6 +19,7 @@ urlpatterns = [
     path("customer/requests/submit/", views.MyRequestSubmitAPIView.as_view()),
     path("customer/requests/cancel/", views.MyRequestCancelAPIView.as_view()),
     path("customer/requests/confirm/", views.MyRequestConfirmAPIView.as_view()),
+    path("customer/requests/lead-decision/", views.MyLeadDecisionAPIView.as_view()),
     path("customer/requests/timeline/", views.MyRequestTimelineAPIView.as_view()),
     path("customer/requests/items/add/", views.MyItemAddAPIView.as_view()),
     path("customer/requests/items/update/", views.MyItemUpdateAPIView.as_view()),

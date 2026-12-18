@@ -61,6 +61,9 @@ class EventRequest(models.Model):
     confirmed_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
+    # Customer acknowledgement of sequential supplier contact before submission.
+    sequential_acknowledged = models.BooleanField(default=False)
+    sequential_acknowledged_at = models.DateTimeField(null=True, blank=True)
     # When the customer was asked to review (sent once, after COMPLETED).
     review_requested_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -79,11 +82,30 @@ class EventRequest(models.Model):
 class EventRequestItem(models.Model):
     """One service the customer needs, e.g. Photography x 1."""
 
+    class SelectionStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        SEARCHING = "SEARCHING", "Searching"
+        WAITING_CUSTOMER = "WAITING_CUSTOMER", "Waiting for customer"
+        CONFIRMED = "CONFIRMED", "Confirmed"
+        EXHAUSTED = "EXHAUSTED", "Exhausted"
+        CANCELLED = "CANCELLED", "Cancelled"
+
     request = models.ForeignKey(EventRequest, on_delete=models.CASCADE, related_name="items")
     category = models.ForeignKey("events.Category", on_delete=models.PROTECT, related_name="request_items")
-    # Optional: a listing the customer liked while browsing.
+    # Deprecated: kept for backward compatibility; new workflow uses supplier_preferences.
     preferred_listing = models.ForeignKey(
         "listings.Listing",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    selection_status = models.CharField(
+        max_length=20, choices=SelectionStatus.choices, default=SelectionStatus.PENDING, db_index=True
+    )
+    current_preference_priority = models.PositiveIntegerField(null=True, blank=True)
+    confirmed_lead = models.ForeignKey(
+        "Lead",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -99,6 +121,37 @@ class EventRequestItem(models.Model):
 
     def __str__(self):
         return f"{self.category} x {self.quantity}"
+
+
+class EventRequestItemSupplierPreference(models.Model):
+    """Ordered supplier preference for one service item."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        CONTACTED = "CONTACTED", "Contacted"
+        ACCEPTED = "ACCEPTED", "Accepted"
+        REJECTED = "REJECTED", "Rejected"
+        SKIPPED = "SKIPPED", "Skipped"
+        EXPIRED = "EXPIRED", "Expired"
+
+    request_item = models.ForeignKey(
+        EventRequestItem, on_delete=models.CASCADE, related_name="supplier_preferences"
+    )
+    listing = models.ForeignKey("listings.Listing", on_delete=models.CASCADE, related_name="+")
+    priority = models.PositiveIntegerField()
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["priority", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["request_item", "listing"], name="unique_listing_per_request_item"),
+            models.UniqueConstraint(fields=["request_item", "priority"], name="unique_priority_per_request_item"),
+        ]
+
+    def __str__(self):
+        return f"Item #{self.request_item_id} P{self.priority}: Listing #{self.listing_id} ({self.status})"
 
 
 class RequestStatusHistory(models.Model):
@@ -144,10 +197,23 @@ class Lead(models.Model):
         EXPIRED = "EXPIRED", "Expired"
         CANCELLED = "CANCELLED", "Cancelled"
 
+    class CustomerDecisionStatus(models.TextChoices):
+        NONE = "NONE", "None"
+        PENDING = "PENDING", "Pending"
+        ACCEPTED = "ACCEPTED", "Accepted"
+        REJECTED = "REJECTED", "Rejected"
+        EXPIRED = "EXPIRED", "Expired"
+
     request_item = models.ForeignKey(EventRequestItem, on_delete=models.CASCADE, related_name="leads")
     supplier = models.ForeignKey("accounts.SupplierProfile", on_delete=models.CASCADE, related_name="leads")
     listing = models.ForeignKey("listings.Listing", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.SENT, db_index=True)
+    customer_decision_status = models.CharField(
+        max_length=20, choices=CustomerDecisionStatus.choices, default=CustomerDecisionStatus.NONE, db_index=True
+    )
+    customer_decision_deadline = models.DateTimeField(null=True, blank=True)
+    customer_decided_at = models.DateTimeField(null=True, blank=True)
+    customer_rejection_reason = models.TextField(blank=True)
     admin_message = models.TextField(blank=True)
     supplier_message = models.TextField(blank=True)
     quoted_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)

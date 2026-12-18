@@ -32,10 +32,43 @@ class ListingShortSerializer(serializers.Serializer):
     price_unit = serializers.CharField(read_only=True)
 
 
+class SupplierPreferenceSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    listing = ListingShortSerializer(read_only=True)
+    supplier_id = serializers.IntegerField(source="listing.supplier_id", read_only=True)
+    business_name = serializers.CharField(source="listing.supplier.business_name", read_only=True)
+    priority = serializers.IntegerField(read_only=True)
+    status = serializers.CharField(read_only=True)
+
+
+class CustomerLeadSerializer(serializers.Serializer):
+    """Lead summary shown to the customer (no private supplier contact details before Connection)."""
+
+    id = serializers.IntegerField(read_only=True)
+    supplier_id = serializers.IntegerField(read_only=True)
+    business_name = serializers.CharField(source="supplier.business_name", read_only=True)
+    listing = ListingShortSerializer(read_only=True, allow_null=True)
+    status = serializers.CharField(read_only=True)
+    supplier_message = serializers.CharField(read_only=True)
+    quoted_price = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True, allow_null=True)
+    decline_reason = serializers.CharField(read_only=True)
+    expires_at = serializers.DateTimeField(read_only=True)
+    responded_at = serializers.DateTimeField(read_only=True)
+    customer_decision_status = serializers.CharField(read_only=True)
+    customer_decision_deadline = serializers.DateTimeField(read_only=True)
+    customer_decided_at = serializers.DateTimeField(read_only=True)
+    customer_rejection_reason = serializers.CharField(read_only=True)
+
+
 class ItemSerializer(serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     category = NamedItemSerializer(read_only=True)
     preferred_listing = ListingShortSerializer(read_only=True, allow_null=True)
+    selection_status = serializers.CharField(read_only=True)
+    current_preference_priority = serializers.IntegerField(read_only=True, allow_null=True)
+    confirmed_lead_id = serializers.IntegerField(read_only=True, allow_null=True)
+    supplier_preferences = SupplierPreferenceSerializer(many=True, read_only=True)
+    leads = CustomerLeadSerializer(many=True, read_only=True)
     quantity = serializers.IntegerField(read_only=True)
     notes = serializers.CharField(read_only=True)
 
@@ -152,6 +185,10 @@ class AdminLeadSerializer(serializers.Serializer):
     expires_at = serializers.DateTimeField(read_only=True)
     viewed_at = serializers.DateTimeField(read_only=True)
     responded_at = serializers.DateTimeField(read_only=True)
+    customer_decision_status = serializers.CharField(read_only=True)
+    customer_decision_deadline = serializers.DateTimeField(read_only=True)
+    customer_decided_at = serializers.DateTimeField(read_only=True)
+    customer_rejection_reason = serializers.CharField(read_only=True)
     is_connected = serializers.SerializerMethodField()
 
     def get_is_connected(self, lead):
@@ -247,6 +284,10 @@ class SupplierLeadDetailSerializer(SupplierLeadCardSerializer):
     supplier_message = serializers.CharField(read_only=True)
     quoted_price = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True, allow_null=True)
     decline_reason = serializers.CharField(read_only=True)
+    customer_decision_status = serializers.CharField(read_only=True)
+    customer_decision_deadline = serializers.DateTimeField(read_only=True)
+    customer_decided_at = serializers.DateTimeField(read_only=True)
+    customer_rejection_reason = serializers.CharField(read_only=True)
     connection = serializers.SerializerMethodField()
 
     def get_connection(self, lead):
@@ -340,6 +381,9 @@ class ItemAddInputSerializer(serializers.Serializer):
     request_id = serializers.IntegerField(min_value=1)
     category_id = serializers.IntegerField(min_value=1)
     preferred_listing_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    preferred_listing_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), required=False, allow_empty=False, max_length=20
+    )
     quantity = serializers.IntegerField(min_value=1, max_value=1000, required=False, default=1)
     notes = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
 
@@ -352,8 +396,21 @@ class ItemAddInputSerializer(serializers.Serializer):
 class ItemUpdateInputSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
     preferred_listing_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    preferred_listing_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), required=False, allow_empty=False, max_length=20
+    )
     quantity = serializers.IntegerField(min_value=1, max_value=1000, required=False)
     notes = serializers.CharField(max_length=1000, required=False, allow_blank=True)
+
+
+class SubmitRequestInputSerializer(IdInputSerializer):
+    acknowledge_sequential = serializers.BooleanField(required=False, default=False)
+
+
+class CustomerLeadDecisionInputSerializer(serializers.Serializer):
+    lead_id = serializers.IntegerField(min_value=1)
+    decision = serializers.ChoiceField(choices=["ACCEPT", "REJECT"])
+    reason = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
 
 
 class ReasonInputSerializer(IdInputSerializer):

@@ -18,6 +18,7 @@ PURPOSE
 2. PAY
    a) POST /supplier/payments/create-order/  {"plan_id"}
       201 -> {"payment": {"id", "plan_name", "amount": "1299.00", "status": "CREATED", ...},
+      
               "checkout": {"key", "order_id", "amount" (paise), "currency", "name", "description",
                            "prefill": {"name", "email", "contact"}}}
       409 account not approved yet, 503 online payment not set up, 502 Razorpay did not answer.

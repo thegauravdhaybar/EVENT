@@ -28,6 +28,7 @@ from .serializers import (
     AssignInputSerializer,
     ChangeStatusInputSerializer,
     ConnectInputSerializer,
+    CustomerLeadDecisionInputSerializer,
     CustomerRequestSearchInputSerializer,
     HistorySerializer,
     IdInputSerializer,
@@ -41,6 +42,7 @@ from .serializers import (
     RequestDetailSerializer,
     RequestInputSerializer,
     SendLeadsInputSerializer,
+    SubmitRequestInputSerializer,
     SuggestionSerializer,
     SupplierLeadCardSerializer,
     SupplierLeadDetailSerializer,
@@ -68,6 +70,9 @@ def request_queryset():
     return EventRequest.objects.select_related("event_type", "venue_type", "city__state", "customer").prefetch_related(
         "items__category",
         "items__preferred_listing",
+        "items__supplier_preferences__listing__supplier",
+        "items__leads__supplier",
+        "items__leads__listing",
         "connections__supplier__user",
         "connections__request_item__category",
     )
@@ -216,17 +221,22 @@ class MyItemAddAPIView(APIView):
                 {"message": "A request can have at most 30 services.", "errors": {}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        listing = services.check_preferred_listing(
-            data.get("preferred_listing_id"), data["category_id"], customer=request.user
-        )
+        listing_ids = data.get("preferred_listing_ids")
+        if listing_ids is None and data.get("preferred_listing_id") is not None:
+            listing_ids = [data["preferred_listing_id"]]
 
-        EventRequestItem.objects.create(
+        item = EventRequestItem.objects.create(
             request=event_request,
             category_id=data["category_id"],
-            preferred_listing=listing,
             quantity=data["quantity"],
             notes=data["notes"],
         )
+        if listing_ids:
+            try:
+                services.set_item_preferences(item, listing_ids, customer=request.user)
+            except Exception:
+                item.delete()
+                raise
         return detail_response(request, event_request.pk, status.HTTP_201_CREATED)
 
 
@@ -241,12 +251,17 @@ class MyItemUpdateAPIView(APIView):
         data = serializer.validated_data
 
         item = get_my_item(request, data["id"])
-        services.require_draft(item.request)
+        if item.selection_status != EventRequestItem.SelectionStatus.EXHAUSTED:
+            services.require_draft(item.request)
 
-        if "preferred_listing_id" in data:
-            item.preferred_listing = services.check_preferred_listing(
-                data["preferred_listing_id"], item.category_id, customer=request.user
-            )
+        if "preferred_listing_ids" in data:
+            services.set_item_preferences(item, data["preferred_listing_ids"], customer=request.user)
+        elif "preferred_listing_id" in data:
+            if data["preferred_listing_id"] is None:
+                item.preferred_listing = None
+                item.supplier_preferences.all().delete()
+            else:
+                services.set_item_preferences(item, [data["preferred_listing_id"]], customer=request.user)
         if "quantity" in data:
             item.quantity = data["quantity"]
         if "notes" in data:
@@ -271,16 +286,42 @@ class MyItemRemoveAPIView(APIView):
 
 
 class MyRequestSubmitAPIView(APIView):
-    """#C  POST /api/v1/customer/requests/submit/  {"id"}  DRAFT -> SUBMITTED (date in future, 1+ service)"""
+    """#C  POST /api/v1/customer/requests/submit/  {"id", "acknowledge_sequential": true}  DRAFT -> SUPPLIERS_CONTACTED"""
 
     permission_classes = [IsCustomer]
 
     def post(self, request):
-        serializer = IdInputSerializer(data=request.data)
+        serializer = SubmitRequestInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         event_request = get_my_request(request, serializer.validated_data["id"])
-        services.submit_request(event_request, request.user)
+        services.submit_request(
+            event_request,
+            request.user,
+            acknowledge_sequential=serializer.validated_data["acknowledge_sequential"],
+        )
         return detail_response(request, event_request.pk)
+
+
+class MyLeadDecisionAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/lead-decision/  {"lead_id", "decision": "ACCEPT"|"REJECT", "reason"?}"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        serializer = CustomerLeadDecisionInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        lead = get_object_or_404(
+            Lead.objects.select_related("request_item__request"),
+            pk=data["lead_id"],
+        )
+        services.customer_decide_lead(
+            lead,
+            customer=request.user,
+            decision=data["decision"],
+            reason=data.get("reason", ""),
+        )
+        return detail_response(request, lead.request_item.request_id)
 
 
 class MyRequestCancelAPIView(APIView):

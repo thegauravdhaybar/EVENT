@@ -13,14 +13,21 @@ from listings.services import visible_listings
 from notifications.services import notify, notify_admins
 from subscriptions.services import get_current_subscription
 
-from .models import Connection, EventRequest, Lead, RequestStatusHistory
+from .models import (
+    Connection,
+    EventRequest,
+    EventRequestItem,
+    EventRequestItemSupplierPreference,
+    Lead,
+    RequestStatusHistory,
+)
 
 Status = EventRequest.Status
 
 # Which status may follow which. Admin uses "change status"; some moves also
 # happen automatically (submit, send leads, customer confirm, cancel).
 ALLOWED_MOVES = {
-    Status.DRAFT: [Status.SUBMITTED, Status.CANCELLED],
+    Status.DRAFT: [Status.SUBMITTED, Status.SUPPLIERS_CONTACTED, Status.CANCELLED],
     Status.SUBMITTED: [Status.UNDER_REVIEW, Status.SUPPLIERS_CONTACTED, Status.CANCELLED],
     Status.UNDER_REVIEW: [Status.SUPPLIERS_CONTACTED, Status.CANCELLED],
     Status.SUPPLIERS_CONTACTED: [Status.CONFIRMED, Status.CANCELLED],
@@ -113,20 +120,60 @@ def require_draft(event_request):
         raise error("Only a DRAFT request can be changed. Cancel it and create a new one if needed.")
 
 
-def submit_request(event_request, user):
+def submit_request(event_request, user, acknowledge_sequential=False):
     require_draft(event_request)
     if event_request.event_date <= timezone.localdate():
         raise error("Event date must be in the future.", "event_date")
     if not event_request.venue_pincode:
         raise error("Add the venue pincode before submitting.", "venue_pincode")
-    if not event_request.items.exists():
+    items = list(event_request.items.prefetch_related("supplier_preferences").all())
+    if not items:
         raise error("Add at least one service before submitting.")
-    change_status(event_request, Status.SUBMITTED, user=user)
-    notify_admins(
-        kind="request.submitted",
-        title=f"New event request #{event_request.pk}",
-        body=f"{event_request.event_type.name} in {event_request.city.name} on {event_request.event_date:%d %b %Y}.",
-        data={"request_id": event_request.pk},
+
+    if not acknowledge_sequential and not event_request.sequential_acknowledged:
+        raise error(
+            "You must acknowledge the sequential supplier contact process before submitting.",
+            "acknowledge_sequential",
+        )
+
+    for item in items:
+        if not item.supplier_preferences.exists() and not item.preferred_listing_id:
+            raise error(
+                f"Select at least one preferred supplier for {item.category.name} before submitting.",
+                "items",
+            )
+
+    now = timezone.now()
+    with transaction.atomic():
+        event_request.sequential_acknowledged = True
+        if event_request.sequential_acknowledged_at is None:
+            event_request.sequential_acknowledged_at = now
+        event_request.save(update_fields=["sequential_acknowledged", "sequential_acknowledged_at", "updated_at"])
+
+        change_status(
+            event_request,
+            Status.SUPPLIERS_CONTACTED,
+            user=user,
+            note="Submitted by customer; contacting first-preference suppliers.",
+        )
+
+        for item in items:
+            if not item.supplier_preferences.exists() and item.preferred_listing_id:
+                EventRequestItemSupplierPreference.objects.create(
+                    request_item=item,
+                    listing_id=item.preferred_listing_id,
+                    priority=1,
+                    status=EventRequestItemSupplierPreference.Status.PENDING,
+                )
+            send_next_preferred_supplier(item, actor=user)
+
+    transaction.on_commit(
+        lambda: notify_admins(
+            kind="request.submitted",
+            title=f"New event request #{event_request.pk}",
+            body=f"{event_request.event_type.name} in {event_request.city.name} on {event_request.event_date:%d %b %Y}.",
+            data={"request_id": event_request.pk},
+        )
     )
 
 
@@ -139,14 +186,17 @@ def estimated_total(event_request):
     return total
 
 
-def check_preferred_listing(listing_id, category_id, customer=None):
+def check_preferred_listing(listing_id, category_id, customer=None, city_id=None):
     """
-    The listing must be visible to customers and in the same category.
+    The listing must be visible to customers, in the same category, and serve the city if given.
     A supplier ordering as a customer cannot pick their own listing.
     """
     if listing_id is None:
         return None
-    listing = visible_listings().filter(pk=listing_id).select_related("supplier").first()
+    qs = visible_listings().filter(pk=listing_id).select_related("supplier")
+    if city_id is not None:
+        qs = qs.filter(cities__id=city_id)
+    listing = qs.first()
     if listing is None:
         raise error("This listing is not available.", "preferred_listing_id")
     if customer is not None and listing.supplier.user_id == customer.pk:
@@ -154,6 +204,149 @@ def check_preferred_listing(listing_id, category_id, customer=None):
     if listing.category_id != category_id:
         raise error("This listing is in another category.", "preferred_listing_id")
     return listing
+
+
+def set_item_preferences(item, listing_ids, customer=None):
+    """
+    Validate and save ordered supplier preferences for an EventRequestItem.
+    Can be called on DRAFT requests, or on EXHAUSTED items to add more suppliers.
+    """
+    if not listing_ids:
+        raise error("Select at least one preferred supplier.", "preferred_listing_ids")
+    if len(listing_ids) != len(set(listing_ids)):
+        raise error("Duplicate listings are not allowed in preferences.", "preferred_listing_ids")
+
+    event_request = item.request
+    if item.selection_status == EventRequestItem.SelectionStatus.CONFIRMED:
+        raise error("Cannot change suppliers after this service item is confirmed.")
+
+    validated_listings = []
+    for lid in listing_ids:
+        listing = check_preferred_listing(
+            lid, item.category_id, customer=customer, city_id=event_request.city_id
+        )
+        validated_listings.append(listing)
+
+    with transaction.atomic():
+        if event_request.status == Status.DRAFT:
+            item.supplier_preferences.all().delete()
+            start_priority = 1
+        else:
+            # Append new preferences after existing ones (e.g. when EXHAUSTED)
+            existing_listing_ids = set(item.supplier_preferences.values_list("listing_id", flat=True))
+            validated_listings = [l for l in validated_listings if l.pk not in existing_listing_ids]
+            if not validated_listings:
+                raise error("All selected listings are already in the preference list.", "preferred_listing_ids")
+            max_prio = item.supplier_preferences.order_by("-priority").values_list("priority", flat=True).first() or 0
+            start_priority = max_prio + 1
+
+        prefs = [
+            EventRequestItemSupplierPreference(
+                request_item=item,
+                listing=listing,
+                priority=start_priority + idx,
+                status=EventRequestItemSupplierPreference.Status.PENDING,
+            )
+            for idx, listing in enumerate(validated_listings)
+        ]
+        EventRequestItemSupplierPreference.objects.bulk_create(prefs)
+        if validated_listings and item.preferred_listing_id is None:
+            item.preferred_listing = validated_listings[0]
+            item.save(update_fields=["preferred_listing", "updated_at"])
+
+    if event_request.status == Status.SUPPLIERS_CONTACTED and item.selection_status == EventRequestItem.SelectionStatus.EXHAUSTED:
+        send_next_preferred_supplier(item, actor=customer)
+
+
+def send_next_preferred_supplier(item, *, actor=None):
+    """
+    Contact the next PENDING preferred supplier for `item`.
+    Uses select_for_update() to guarantee at most one active lead at a time.
+    """
+    with transaction.atomic():
+        item = EventRequestItem.objects.select_for_update().select_related("request", "category").get(pk=item.pk)
+        event_request = item.request
+        if item.selection_status in (
+            EventRequestItem.SelectionStatus.CONFIRMED,
+            EventRequestItem.SelectionStatus.CANCELLED,
+        ) or event_request.status in (Status.CANCELLED, Status.COMPLETED):
+            return None
+
+        now = timezone.now()
+        expires_at = now + timedelta(hours=settings.LEAD_EXPIRY_HOURS)
+
+        while True:
+            pref = (
+                EventRequestItemSupplierPreference.objects.select_for_update()
+                .select_related("listing__supplier__user")
+                .filter(request_item=item, status=EventRequestItemSupplierPreference.Status.PENDING)
+                .order_by("priority", "id")
+                .first()
+            )
+            if pref is None:
+                item.selection_status = EventRequestItem.SelectionStatus.EXHAUSTED
+                item.save(update_fields=["selection_status", "updated_at"])
+                add_history(
+                    event_request,
+                    user=actor,
+                    note=f"All preferred suppliers exhausted for {item.category.name}.",
+                )
+                transaction.on_commit(
+                    lambda: (
+                        notify(
+                            event_request.customer,
+                            kind="item.exhausted",
+                            title=f"No suppliers available for {item.category.name}",
+                            body="All selected suppliers declined or did not respond. You can add more suppliers.",
+                            data={"request_id": event_request.pk, "item_id": item.pk},
+                        ),
+                        notify_admins(
+                            kind="item.exhausted",
+                            title=f"Suppliers exhausted: {item.category.name} (Request #{event_request.pk})",
+                            body="All preferred suppliers were exhausted.",
+                            data={"request_id": event_request.pk, "item_id": item.pk},
+                        ),
+                    )
+                )
+                return None
+
+            try:
+                with transaction.atomic():
+                    lead = Lead.objects.create(
+                        request_item=item,
+                        supplier=pref.listing.supplier,
+                        listing=pref.listing,
+                        expires_at=expires_at,
+                        sent_by=actor,
+                    )
+            except IntegrityError:
+                pref.status = EventRequestItemSupplierPreference.Status.SKIPPED
+                pref.save(update_fields=["status", "updated_at"])
+                continue
+
+            pref.status = EventRequestItemSupplierPreference.Status.CONTACTED
+            pref.save(update_fields=["status", "updated_at"])
+            item.current_preference_priority = pref.priority
+            item.selection_status = EventRequestItem.SelectionStatus.SEARCHING
+            item.save(update_fields=["current_preference_priority", "selection_status", "updated_at"])
+
+            if event_request.first_response_at is None:
+                event_request.first_response_at = now
+                event_request.save(update_fields=["first_response_at", "updated_at"])
+
+            transaction.on_commit(
+                lambda lead_id=lead.pk, supplier_user=lead.supplier.user, cat_name=item.category.name: notify(
+                    supplier_user,
+                    kind="lead.new",
+                    title=f"New lead: {cat_name}",
+                    body=(
+                        f"{event_request.event_type.name} in {event_request.city.name} on "
+                        f"{event_request.event_date:%d %b %Y}. Please answer within {settings.LEAD_EXPIRY_HOURS} hours."
+                    ),
+                    data={"lead_id": lead_id, "request_id": event_request.pk},
+                )
+            )
+            return lead
 
 
 # ---------------------------------------------------------------------------
@@ -256,35 +449,304 @@ def check_can_answer(lead):
 
 
 def answer_lead(lead, *, new_status, message="", quoted_price=None, decline_reason=""):
-    check_can_answer(lead)
-    if new_status in (Lead.Status.ACCEPTED, Lead.Status.QUOTED) and get_current_subscription(lead.supplier) is None:
-        raise error("Your subscription has ended. Renew it to answer leads.")
+    with transaction.atomic():
+        lead = Lead.objects.select_for_update().select_related(
+            "request_item__request", "request_item__category", "supplier__user", "listing"
+        ).get(pk=lead.pk)
+        item = EventRequestItem.objects.select_for_update().get(pk=lead.request_item_id)
+        event_request = item.request
 
-    lead.status = new_status
-    lead.supplier_message = message
-    lead.quoted_price = quoted_price
-    lead.decline_reason = decline_reason
-    lead.responded_at = timezone.now()
-    lead.save(update_fields=[
-        "status", "supplier_message", "quoted_price", "decline_reason", "responded_at", "updated_at",
-    ])
+        if event_request.status in (Status.CANCELLED, Status.COMPLETED):
+            raise error(f"Cannot answer lead for a {event_request.status} request.")
 
-    event_request = lead.request_item.request
-    title = f"{lead.supplier.business_name} {new_status.lower()} a lead (request #{event_request.pk})"
-    body = f"Quoted Rs {quoted_price}." if quoted_price is not None else (decline_reason or message)
-    data = {"request_id": event_request.pk, "lead_id": lead.pk}
-    if event_request.assigned_to_id:
-        notify(event_request.assigned_to, kind="lead.answered", title=title, body=body, data=data, email=False)
-    else:
-        notify_admins(kind="lead.answered", title=title, body=body, data=data)
+        check_can_answer(lead)
+        if new_status in (Lead.Status.ACCEPTED, Lead.Status.QUOTED) and get_current_subscription(lead.supplier) is None:
+            raise error("Your subscription has ended. Renew it to answer leads.")
+
+        now = timezone.now()
+        lead.status = new_status
+        lead.supplier_message = message
+        lead.quoted_price = quoted_price
+        lead.decline_reason = decline_reason
+        lead.responded_at = now
+
+        pref = EventRequestItemSupplierPreference.objects.filter(
+            request_item=item, listing=lead.listing
+        ).first()
+
+        if new_status == Lead.Status.DECLINED:
+            lead.save(update_fields=[
+                "status", "supplier_message", "quoted_price", "decline_reason", "responded_at", "updated_at",
+            ])
+            if pref:
+                pref.status = EventRequestItemSupplierPreference.Status.REJECTED
+                pref.save(update_fields=["status", "updated_at"])
+            add_history(
+                event_request,
+                user=lead.supplier.user,
+                note=f"{lead.supplier.business_name} declined {item.category.name}.",
+            )
+            transaction.on_commit(
+                lambda: (
+                    notify(
+                        event_request.customer,
+                        kind="lead.declined",
+                        title=f"Supplier declined {item.category.name}",
+                        body="Moving to your next preferred supplier.",
+                        data={"request_id": event_request.pk, "item_id": item.pk, "lead_id": lead.pk},
+                    ),
+                    notify_admins(
+                        kind="lead.answered",
+                        title=f"{lead.supplier.business_name} declined a lead (request #{event_request.pk})",
+                        body=decline_reason or message,
+                        data={"request_id": event_request.pk, "lead_id": lead.pk},
+                    ),
+                )
+            )
+            send_next_preferred_supplier(item, actor=lead.supplier.user)
+        else:
+            # ACCEPTED or QUOTED: wait for customer decision
+            lead.customer_decision_status = Lead.CustomerDecisionStatus.PENDING
+            lead.customer_decision_deadline = now + timedelta(hours=settings.CUSTOMER_DECISION_EXPIRY_HOURS)
+            lead.save(update_fields=[
+                "status", "supplier_message", "quoted_price", "decline_reason", "responded_at",
+                "customer_decision_status", "customer_decision_deadline", "updated_at",
+            ])
+            if pref:
+                pref.status = EventRequestItemSupplierPreference.Status.ACCEPTED
+                pref.save(update_fields=["status", "updated_at"])
+            item.selection_status = EventRequestItem.SelectionStatus.WAITING_CUSTOMER
+            item.save(update_fields=["selection_status", "updated_at"])
+
+            action_word = "sent a quotation" if new_status == Lead.Status.QUOTED else "accepted"
+            price_note = f" (Rs {quoted_price})" if quoted_price is not None else ""
+            add_history(
+                event_request,
+                user=lead.supplier.user,
+                note=f"{lead.supplier.business_name} {action_word} for {item.category.name}{price_note}.",
+            )
+            transaction.on_commit(
+                lambda: (
+                    notify(
+                        event_request.customer,
+                        kind="lead.awaiting_customer",
+                        title=f"Supplier {action_word} for {item.category.name}",
+                        body=f"Please review and accept or reject within {settings.CUSTOMER_DECISION_EXPIRY_HOURS} hours.",
+                        data={"request_id": event_request.pk, "item_id": item.pk, "lead_id": lead.pk},
+                    ),
+                    notify_admins(
+                        kind="lead.answered",
+                        title=f"{lead.supplier.business_name} {new_status.lower()} a lead (request #{event_request.pk})",
+                        body=f"Quoted Rs {quoted_price}." if quoted_price is not None else message,
+                        data={"request_id": event_request.pk, "lead_id": lead.pk},
+                    ),
+                )
+            )
+
+
+def customer_decide_lead(lead, *, customer, decision, reason=""):
+    """Customer accepts or rejects an ACCEPTED/QUOTED lead."""
+    with transaction.atomic():
+        lead = Lead.objects.select_for_update().select_related(
+            "request_item__request", "request_item__category", "supplier__user", "listing"
+        ).get(pk=lead.pk)
+        item = EventRequestItem.objects.select_for_update().get(pk=lead.request_item_id)
+        event_request = EventRequest.objects.select_for_update().get(pk=item.request_id)
+
+        if event_request.customer_id != customer.pk:
+            raise error("You do not have permission to decide on this lead.")
+        if event_request.status in (Status.CANCELLED, Status.COMPLETED):
+            raise error(f"Cannot decide on a {event_request.status} request.")
+        if item.selection_status == EventRequestItem.SelectionStatus.CONFIRMED:
+            raise error("This service item is already confirmed.")
+        if lead.status not in (Lead.Status.ACCEPTED, Lead.Status.QUOTED):
+            raise error("Only an ACCEPTED or QUOTED lead can be decided.")
+        if lead.customer_decision_status != Lead.CustomerDecisionStatus.PENDING:
+            raise error(f"Customer decision is already {lead.customer_decision_status}.")
+
+        now = timezone.now()
+        pref = EventRequestItemSupplierPreference.objects.filter(
+            request_item=item, listing=lead.listing
+        ).first()
+
+        if decision == "ACCEPT":
+            lead.customer_decision_status = Lead.CustomerDecisionStatus.ACCEPTED
+            lead.customer_decided_at = now
+            lead.save(update_fields=["customer_decision_status", "customer_decided_at", "updated_at"])
+
+            agreed_price = (
+                lead.quoted_price
+                if lead.quoted_price is not None
+                else (lead.listing.price if lead.listing else None)
+            )
+            connection = Connection.objects.create(
+                request=event_request,
+                request_item=item,
+                supplier=lead.supplier,
+                lead=lead,
+                agreed_price=agreed_price,
+                connected_by=customer,
+            )
+            item.selection_status = EventRequestItem.SelectionStatus.CONFIRMED
+            item.confirmed_lead = lead
+            item.save(update_fields=["selection_status", "confirmed_lead", "updated_at"])
+
+            add_history(
+                event_request,
+                user=customer,
+                note=f"Customer accepted {lead.supplier.business_name} for {item.category.name}.",
+            )
+
+            # Check if all items are now CONFIRMED
+            all_confirmed = not event_request.items.exclude(
+                selection_status=EventRequestItem.SelectionStatus.CONFIRMED
+            ).exists()
+            if all_confirmed and event_request.status != Status.CONFIRMED:
+                change_status(
+                    event_request,
+                    Status.CONFIRMED,
+                    user=customer,
+                    note="All service items confirmed by customer.",
+                )
+
+            transaction.on_commit(
+                lambda: (
+                    notify(
+                        lead.supplier.user,
+                        kind="lead.connected",
+                        title=f"Booking confirmed: {item.category.name}",
+                        body="The customer accepted your response. Contact details are now shared.",
+                        data={"lead_id": lead.pk, "connection_id": connection.pk},
+                    ),
+                    notify_admins(
+                        kind="request.connected",
+                        title=f"Customer confirmed {lead.supplier.business_name} (Request #{event_request.pk})",
+                        body=f"Service: {item.category.name}.",
+                        data={"request_id": event_request.pk, "connection_id": connection.pk},
+                    ),
+                )
+            )
+            return connection
+
+        elif decision == "REJECT":
+            lead.customer_decision_status = Lead.CustomerDecisionStatus.REJECTED
+            lead.customer_decided_at = now
+            lead.customer_rejection_reason = reason
+            lead.save(update_fields=[
+                "customer_decision_status", "customer_decided_at", "customer_rejection_reason", "updated_at",
+            ])
+            if pref:
+                pref.status = EventRequestItemSupplierPreference.Status.REJECTED
+                pref.save(update_fields=["status", "updated_at"])
+
+            add_history(
+                event_request,
+                user=customer,
+                note=f"Customer rejected {lead.supplier.business_name} for {item.category.name}.",
+            )
+            transaction.on_commit(
+                lambda: (
+                    notify(
+                        lead.supplier.user,
+                        kind="lead.customer_rejected",
+                        title=f"Customer declined your response ({item.category.name})",
+                        body=reason or "The customer chose to move to another supplier.",
+                        data={"lead_id": lead.pk, "request_id": event_request.pk},
+                    ),
+                    notify_admins(
+                        kind="lead.customer_rejected",
+                        title=f"Customer rejected {lead.supplier.business_name} (Request #{event_request.pk})",
+                        body=reason or "Moving to next preferred supplier.",
+                        data={"request_id": event_request.pk, "lead_id": lead.pk},
+                    ),
+                )
+            )
+            send_next_preferred_supplier(item, actor=customer)
+            return None
+        else:
+            raise error("Decision must be ACCEPT or REJECT.", "decision")
 
 
 def expire_old_leads(supplier_user=None):
-    """Mark unanswered leads past their time as EXPIRED. Returns how many."""
-    leads = Lead.objects.filter(status__in=OPEN_LEAD_STATUSES, expires_at__lte=timezone.now())
+    """Mark unanswered leads past their time as EXPIRED and advance sequence. Idempotent."""
+    now = timezone.now()
+    qs = Lead.objects.filter(status__in=OPEN_LEAD_STATUSES, expires_at__lte=now)
     if supplier_user is not None:
-        leads = leads.filter(supplier__user=supplier_user)
-    return leads.update(status=Lead.Status.EXPIRED, updated_at=timezone.now())
+        qs = qs.filter(supplier__user=supplier_user)
+    lead_ids = list(qs.values_list("id", flat=True))
+    expired_count = 0
+    for lid in lead_ids:
+        with transaction.atomic():
+            lead = (
+                Lead.objects.select_for_update()
+                .select_related("request_item__request", "request_item__category", "listing")
+                .filter(pk=lid, status__in=OPEN_LEAD_STATUSES, expires_at__lte=now)
+                .first()
+            )
+            if lead is None:
+                continue
+            lead.status = Lead.Status.EXPIRED
+            lead.save(update_fields=["status", "updated_at"])
+            expired_count += 1
+
+            pref = EventRequestItemSupplierPreference.objects.filter(
+                request_item_id=lead.request_item_id, listing_id=lead.listing_id
+            ).first()
+            if pref and pref.status == EventRequestItemSupplierPreference.Status.CONTACTED:
+                pref.status = EventRequestItemSupplierPreference.Status.EXPIRED
+                pref.save(update_fields=["status", "updated_at"])
+
+            add_history(
+                lead.request_item.request,
+                user=None,
+                note=f"Supplier response expired for {lead.request_item.category.name}; moving to next supplier.",
+            )
+            send_next_preferred_supplier(lead.request_item, actor=None)
+    return expired_count
+
+
+def expire_customer_decisions():
+    """Expire pending customer decisions past their deadline and advance sequence. Idempotent."""
+    now = timezone.now()
+    lead_ids = list(
+        Lead.objects.filter(
+            customer_decision_status=Lead.CustomerDecisionStatus.PENDING,
+            customer_decision_deadline__lte=now,
+        ).values_list("id", flat=True)
+    )
+    expired_count = 0
+    for lid in lead_ids:
+        with transaction.atomic():
+            lead = (
+                Lead.objects.select_for_update()
+                .select_related("request_item__request", "request_item__category", "listing")
+                .filter(
+                    pk=lid,
+                    customer_decision_status=Lead.CustomerDecisionStatus.PENDING,
+                    customer_decision_deadline__lte=now,
+                )
+                .first()
+            )
+            if lead is None:
+                continue
+            lead.customer_decision_status = Lead.CustomerDecisionStatus.EXPIRED
+            lead.save(update_fields=["customer_decision_status", "updated_at"])
+            expired_count += 1
+
+            pref = EventRequestItemSupplierPreference.objects.filter(
+                request_item_id=lead.request_item_id, listing_id=lead.listing_id
+            ).first()
+            if pref and pref.status == EventRequestItemSupplierPreference.Status.ACCEPTED:
+                pref.status = EventRequestItemSupplierPreference.Status.EXPIRED
+                pref.save(update_fields=["status", "updated_at"])
+
+            add_history(
+                lead.request_item.request,
+                user=None,
+                note=f"Customer decision timed out for {lead.request_item.category.name}; moving to next supplier.",
+            )
+            send_next_preferred_supplier(lead.request_item, actor=None)
+    return expired_count
 
 
 # ---------------------------------------------------------------------------

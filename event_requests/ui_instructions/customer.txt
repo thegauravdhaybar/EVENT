@@ -52,33 +52,52 @@ STATUS (show as a progress bar)
       "connections": [ ...see 5... ],
       "submitted_at", "confirmed_at", "completed_at", "cancelled_at", "created_at", "updated_at"}
 
-3. PLAN AN EVENT (step 2: add services)  -- only while DRAFT
+3. PLAN AN EVENT (step 2: add services)  -- only while DRAFT (or EXHAUSTED to add more)
    POST /customer/requests/items/add/
-        {"request_id"*, "category_id"*, "preferred_listing_id" (optional, from browse),
-         "quantity" (default 1), "notes"}
-        Tip: on a listing page add a button "Add to my event" that sends preferred_listing_id.
-        The listing must be in the same category and still visible.
-   POST /customer/requests/items/update/  {"id": <item id>, "quantity", "notes", "preferred_listing_id" (null = remove)}
+        {"request_id"*, "category_id"*, "preferred_listing_ids": [42, 18, 67] (ordered preference list),
+         "preferred_listing_id" (deprecated single-item fallback), "quantity" (default 1), "notes"}
+        Each listing must be visible, in the same category, serve the event's city, and not belong to the customer.
+   POST /customer/requests/items/update/  {"id": <item id>, "quantity", "notes", "preferred_listing_ids": [..]}
+        Also allowed when item selection_status is EXHAUSTED to append more suppliers.
    POST /customer/requests/items/remove/  {"id": <item id>}
    POST /customer/requests/update/        {"id", ...changed details}
    POST /customer/requests/delete/        {"id"}   (drafts only)
    Max 30 services per request.
 
-4. SEND IT
-   POST /customer/requests/submit/  {"id"}   DRAFT -> SUBMITTED
-        400 when: no services added, or event date is not in the future.
-   After submit the request is locked. To change it, ask support (admin can reschedule),
-   or cancel and create a new one.
+4. SEND IT (explicit acknowledgement required)
+   Show the customer:
+   "Your selected suppliers will be contacted one at a time in your preferred order. Your first-choice
+    supplier receives your request first. If the supplier accepts or sends a quotation, you will receive
+    their response and can decide whether to proceed. If you reject their response, or they decline or
+    do not respond within the allowed time, the request will automatically move to your next preferred
+    supplier. Only one supplier will be contacted at a time for each service."
 
-5. AFTER WE CONNECT YOU
+   POST /customer/requests/submit/  {"id", "acknowledge_sequential": true}   DRAFT -> SUPPLIERS_CONTACTED
+        400 when: acknowledge_sequential is false, any item has no preferred suppliers, no services added,
+        or event date is not in the future.
+   Only the first-preference supplier for each item receives a lead.
+
+5. CUSTOMER DECISION & CONNECTIONS
    POST /customer/requests/detail/  {"id"}
+   Each item includes:
+     "selection_status": "PENDING" | "SEARCHING" | "WAITING_CUSTOMER" | "CONFIRMED" | "EXHAUSTED" | "CANCELLED",
+     "current_preference_priority": 1,
+     "confirmed_lead_id": null or <id>,
+     "supplier_preferences": [{"id", "listing", "supplier_id", "business_name", "priority", "status"}],
+     "leads": [{"id", "supplier_id", "business_name", "listing", "status", "supplier_message",
+                "quoted_price", "decline_reason", "expires_at", "responded_at",
+                "customer_decision_status", "customer_decision_deadline", "customer_decided_at",
+                "customer_rejection_reason"}]
+   When a supplier accepts or quotes (selection_status = WAITING_CUSTOMER, customer_decision_status = PENDING):
+   POST /customer/requests/lead-decision/  {"lead_id"*, "decision"*: "ACCEPT" | "REJECT", "reason" (for REJECT)}
+        ACCEPT -> creates Connection, marks item CONFIRMED, stops sequence for that item.
+                  When all items are CONFIRMED, EventRequest becomes CONFIRMED.
+        REJECT -> moves to next preferred supplier automatically.
+
    "connections": [{"id", "request_item_id", "category",
                     "supplier": {"id","business_name","owner_name","city","email","phone","photo_url"},
                     "agreed_price", "connected_at", "job_done_at"}]
    Show a "Call" / "Email" button for each connected supplier.
-
-   POST /customer/requests/confirm/  {"id"}   SUPPLIERS_CONTACTED -> CONFIRMED
-        Allowed only after at least one connection.
 
 6. CANCEL
    POST /customer/requests/cancel/  {"id", "reason"*}   any open status -> CANCELLED

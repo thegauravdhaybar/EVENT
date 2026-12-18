@@ -13,9 +13,11 @@ PURPOSE
   see each other's phone and email.
 
 FLOW
-  SUBMITTED -> (optional) UNDER_REVIEW -> send leads (auto: SUPPLIERS_CONTACTED)
-  -> supplier accepts/quotes -> connect -> customer confirms (CONFIRMED)
-  -> supplier marks job done -> admin sets COMPLETED.
+  Customer submits with ordered supplier preferences -> SUPPLIERS_CONTACTED (first-preference
+  suppliers receive leads automatically; no admin approval needed).
+  Supplier accepts/quotes -> customer decides (ACCEPT -> auto-connected & item CONFIRMED;
+  REJECT/timeout -> next preferred supplier). When all items are CONFIRMED -> request CONFIRMED.
+  Admin retains full monitoring and manual intervention (suggest-suppliers, send-to-suppliers, connect).
   Cancel is possible from any open status (a note/reason is required).
   Cancelling also cancels leads that suppliers have not answered yet.
 

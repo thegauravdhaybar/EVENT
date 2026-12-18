@@ -355,6 +355,8 @@ LISTING_MAX_VIDEOS = env_int("LISTING_MAX_VIDEOS", 2)
 
 # Hours a supplier has to answer a lead before it expires.
 LEAD_EXPIRY_HOURS = env_int("LEAD_EXPIRY_HOURS", 48)
+# Hours a customer has to accept or reject a supplier's acceptance/quote before it expires.
+CUSTOMER_DECISION_EXPIRY_HOURS = env_int("CUSTOMER_DECISION_EXPIRY_HOURS", 48)
 
 # Django refuses request bodies bigger than this (bytes). Keep it a bit above
 # the biggest file the API accepts through the server.
