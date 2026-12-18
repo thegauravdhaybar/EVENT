@@ -7,6 +7,7 @@ The paths are the same as before batch 10 (they stay under catalog/).
 from django.urls import path
 
 from . import views
+from . import views_hierarchy as vh
 
 urlpatterns = [
     # ---- Public (#S #C) ----------------------------------------------------
@@ -14,6 +15,7 @@ urlpatterns = [
     path("catalog/states/", views.StateListAPIView.as_view(), name="catalog-states"),
     path("catalog/cities/search/", views.CitySearchAPIView.as_view(), name="catalog-city-search"),
     path("catalog/pincodes/lookup/", views.PincodeLookupAPIView.as_view(), name="catalog-pincode-lookup"),
+    path("catalog/locations/search/", vh.LocationSearchAPIView.as_view(), name="catalog-location-search"),
 
     # ---- #A admin (id goes in the JSON body) -------------------------------
     path("admin/catalog/cities/", views.AdminCityListAPIView.as_view(), name="admin-cities"),
@@ -43,4 +45,24 @@ urlpatterns = [
     path("admin/catalog/pincodes/bulk-insert/", views.AdminPincodeBulkInsertAPIView.as_view()),
     path("admin/catalog/pincodes/csv-upload/", views.AdminPincodeCsvUploadAPIView.as_view()),
     path("admin/catalog/pincodes/csv-sample/", views.AdminPincodeCsvSampleAPIView.as_view()),
+
+    # ---- #A admin: districts, talukas, deactivate/reactivate ---------------
+    path("admin/catalog/districts/", vh.AdminDistrictListAPIView.as_view()),
+    path("admin/catalog/districts/create/", vh.AdminDistrictCreateAPIView.as_view()),
+    path("admin/catalog/districts/detail/", vh.AdminDistrictDetailAPIView.as_view()),
+    path("admin/catalog/districts/update/", vh.AdminDistrictUpdateAPIView.as_view()),
+    path("admin/catalog/districts/deactivate/", vh.AdminDistrictToggleAPIView.as_view(active_value=False)),
+    path("admin/catalog/districts/reactivate/", vh.AdminDistrictToggleAPIView.as_view(active_value=True)),
+
+    path("admin/catalog/talukas/", vh.AdminTalukaListAPIView.as_view()),
+    path("admin/catalog/talukas/create/", vh.AdminTalukaCreateAPIView.as_view()),
+    path("admin/catalog/talukas/detail/", vh.AdminTalukaDetailAPIView.as_view()),
+    path("admin/catalog/talukas/update/", vh.AdminTalukaUpdateAPIView.as_view()),
+    path("admin/catalog/talukas/deactivate/", vh.AdminTalukaToggleAPIView.as_view(active_value=False)),
+    path("admin/catalog/talukas/reactivate/", vh.AdminTalukaToggleAPIView.as_view(active_value=True)),
+
+    path("admin/catalog/states/deactivate/", vh.AdminStateToggleAPIView.as_view(active_value=False)),
+    path("admin/catalog/states/reactivate/", vh.AdminStateToggleAPIView.as_view(active_value=True)),
+    path("admin/catalog/cities/deactivate/", vh.AdminCityToggleAPIView.as_view(active_value=False)),
+    path("admin/catalog/cities/reactivate/", vh.AdminCityToggleAPIView.as_view(active_value=True)),
 ]

@@ -30,9 +30,56 @@ class State(models.Model):
         return self.name
 
 
-class City(models.Model):
+class District(models.Model):
     name = models.CharField(max_length=100)
+    state = models.ForeignKey(State, on_delete=models.PROTECT, related_name="districts")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["name", "state"], name="unique_district_per_state"),
+        ]
+
+    def __str__(self):
+        return f"{self.name}, {self.state.name}"
+
+
+class Taluka(models.Model):
+    name = models.CharField(max_length=100)
+    district = models.ForeignKey(District, on_delete=models.PROTECT, related_name="talukas")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["name", "district"], name="unique_taluka_per_district"),
+        ]
+
+    def __str__(self):
+        return f"{self.name}, {self.district.name}"
+
+
+class City(models.Model):
+    name = models.CharField(max_length=150, db_index=True)
     state = models.ForeignKey(State, on_delete=models.PROTECT, related_name="cities")
+    district = models.ForeignKey(District, on_delete=models.PROTECT, null=True, blank=True, related_name="cities")
+    taluka = models.ForeignKey(Taluka, on_delete=models.PROTECT, null=True, blank=True, related_name="cities")
+    pincode = models.CharField(max_length=6, blank=True, db_index=True)
+    office_name = models.CharField(max_length=150, blank=True)
+    office_type = models.CharField(max_length=20, blank=True)
+    office_type_label = models.CharField(max_length=50, blank=True)
+    is_delivery = models.CharField(max_length=10, blank=True)
+    head_office = models.CharField(max_length=150, blank=True)
+    division = models.CharField(max_length=150, blank=True)
+    region = models.CharField(max_length=150, blank=True)
+    circle = models.CharField(max_length=150, blank=True)
+    latitude = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -41,9 +88,6 @@ class City(models.Model):
         db_table = "events_city"
         ordering = ["name"]
         verbose_name_plural = "cities"
-        constraints = [
-            models.UniqueConstraint(fields=["name", "state"], name="unique_city_name_per_state"),
-        ]
 
     def __str__(self):
         return f"{self.name}, {self.state.name}"

@@ -382,7 +382,7 @@ class ItemAddInputSerializer(serializers.Serializer):
     category_id = serializers.IntegerField(min_value=1)
     preferred_listing_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     preferred_listing_ids = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, allow_empty=False, max_length=20
+        child=serializers.IntegerField(min_value=1), required=False, allow_empty=True, max_length=20
     )
     quantity = serializers.IntegerField(min_value=1, max_value=1000, required=False, default=1)
     notes = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
@@ -397,7 +397,7 @@ class ItemUpdateInputSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
     preferred_listing_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     preferred_listing_ids = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, allow_empty=False, max_length=20
+        child=serializers.IntegerField(min_value=1), required=False, allow_empty=True, max_length=20
     )
     quantity = serializers.IntegerField(min_value=1, max_value=1000, required=False)
     notes = serializers.CharField(max_length=1000, required=False, allow_blank=True)
