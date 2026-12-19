@@ -13,6 +13,9 @@ urlpatterns = [
     # ---- Public (#S #C) ----------------------------------------------------
     path("catalog/cities/", views.CityListAPIView.as_view(), name="catalog-cities"),
     path("catalog/states/", views.StateListAPIView.as_view(), name="catalog-states"),
+    path("catalog/districts/", vh.PublicDistrictListAPIView.as_view(), name="catalog-districts"),
+    path("catalog/talukas/", vh.PublicTalukaListAPIView.as_view(), name="catalog-talukas"),
+    path("catalog/cities/by-parent/", vh.PublicCityByParentAPIView.as_view(), name="catalog-cities-by-parent"),
     path("catalog/cities/search/", views.CitySearchAPIView.as_view(), name="catalog-city-search"),
     path("catalog/pincodes/lookup/", views.PincodeLookupAPIView.as_view(), name="catalog-pincode-lookup"),
     path("catalog/locations/search/", vh.LocationSearchAPIView.as_view(), name="catalog-location-search"),

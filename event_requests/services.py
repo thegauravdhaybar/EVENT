@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -195,7 +196,7 @@ def check_preferred_listing(listing_id, category_id, customer=None, city_id=None
         return None
     qs = visible_listings().filter(pk=listing_id).select_related("supplier")
     if city_id is not None:
-        qs = qs.filter(cities__id=city_id)
+        qs = qs.filter(Q(cities__id=city_id) | Q(serves_all_cities=True))
     listing = qs.first()
     if listing is None:
         raise error("This listing is not available.", "preferred_listing_id")
@@ -364,7 +365,7 @@ def suggest_listings(item):
     event_request = item.request
     return (
         visible_listings()
-        .filter(category_id=item.category_id, cities__id=event_request.city_id)
+        .filter(Q(cities__id=event_request.city_id) | Q(serves_all_cities=True), category_id=item.category_id)
         .exclude(supplier__user_id=event_request.customer_id)
         .select_related("supplier", "category")
         .prefetch_related("media")

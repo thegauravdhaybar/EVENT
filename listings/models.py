@@ -41,6 +41,7 @@ class Listing(models.Model):
     price_unit = models.CharField(max_length=12, choices=PriceUnit.choices, default=PriceUnit.PER_EVENT)
     event_types = models.ManyToManyField("events.EventType", blank=True, related_name="listings")
     cities = models.ManyToManyField("locations.City", blank=True, related_name="listings")
+    serves_all_cities = models.BooleanField(default=False)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT, db_index=True)
     # Admin's reason for the last reject, shown to the supplier.
     status_reason = models.TextField(blank=True)

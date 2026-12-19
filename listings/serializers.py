@@ -63,6 +63,7 @@ class ListingDetailSerializer(ListingCardSerializer):
     description = serializers.CharField(read_only=True)
     event_types = NamedItemSerializer(many=True, read_only=True)
     cities = CitySerializer(many=True, read_only=True)
+    serves_all_cities = serializers.BooleanField(read_only=True)
     media = MediaSerializer(many=True, read_only=True)
     status_reason = serializers.CharField(read_only=True)
     submitted_at = serializers.DateTimeField(read_only=True)
@@ -133,6 +134,7 @@ class PublicListingDetailSerializer(PublicListingCardSerializer):
     description = serializers.CharField(read_only=True)
     event_types = NamedItemSerializer(many=True, read_only=True)
     cities = CitySerializer(many=True, read_only=True)
+    serves_all_cities = serializers.BooleanField(read_only=True)
     media = MediaSerializer(many=True, read_only=True)
     supplier = PublicSupplierSerializer(read_only=True)
     similar = serializers.SerializerMethodField()
@@ -167,6 +169,7 @@ class ListingInputSerializer(serializers.Serializer):
     city_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1), required=False, max_length=100
     )
+    serves_all_cities = serializers.BooleanField(required=False, default=False)
 
     def validate_title(self, value):
         return value.strip()

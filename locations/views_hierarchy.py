@@ -54,6 +54,56 @@ def _taluka_dict(taluka):
     }
 
 
+class PublicDistrictListAPIView(APIView):
+    """Public: POST /api/v1/catalog/districts/ {"state_id": ...}"""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        qs = District.objects.filter(is_active=True, state__is_active=True).select_related("state").order_by("name")
+        state_id = request.data.get("state_id")
+        if state_id:
+            qs = qs.filter(state_id=state_id)
+        return Response([_district_dict(d) for d in qs])
+
+
+class PublicTalukaListAPIView(APIView):
+    """Public: POST /api/v1/catalog/talukas/ {"district_id": ...}"""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        qs = (
+            Taluka.objects.filter(is_active=True, district__is_active=True)
+            .select_related("district__state")
+            .order_by("name")
+        )
+        district_id = request.data.get("district_id")
+        if district_id:
+            qs = qs.filter(district_id=district_id)
+        return Response([_taluka_dict(t) for t in qs])
+
+
+class PublicCityByParentAPIView(APIView):
+    """Public: POST /api/v1/catalog/cities/by-parent/ {"state_id"?, "district_id"?, "taluka_id"?}"""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        qs = (
+            City.objects.filter(is_active=True, state__is_active=True)
+            .select_related("state", "district", "taluka")
+            .order_by("name")
+        )
+        if request.data.get("state_id"):
+            qs = qs.filter(state_id=request.data["state_id"])
+        if request.data.get("district_id"):
+            qs = qs.filter(district_id=request.data["district_id"])
+        if request.data.get("taluka_id"):
+            qs = qs.filter(taluka_id=request.data["taluka_id"])
+        return Response([_city_dict(c) for c in qs[:500]])
+
+
 class LocationSearchInputSerializer(serializers.Serializer):
     pincode = serializers.CharField(max_length=6, required=False, allow_blank=True, default="")
     city = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")

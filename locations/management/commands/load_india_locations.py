@@ -42,13 +42,6 @@ class Command(BaseCommand):
             return
 
         self.stdout.write("Deleting existing location records and resetting IDs...")
-        with transaction.atomic():
-            Pincode.objects.all().delete()
-            City.objects.all().delete()
-            Taluka.objects.all().delete()
-            District.objects.all().delete()
-            State.objects.all().delete()
-
         tables = [
             Pincode._meta.db_table,
             City._meta.db_table,
@@ -58,11 +51,20 @@ class Command(BaseCommand):
         ]
         with connection.cursor() as cursor:
             if connection.vendor == "mysql":
-                for table in tables:
-                    cursor.execute(f"ALTER TABLE `{table}` AUTO_INCREMENT = 1")
+                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+                try:
+                    for table in tables:
+                        cursor.execute(f"TRUNCATE TABLE `{table}`")
+                finally:
+                    cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
             elif connection.vendor == "sqlite":
-                for table in tables:
-                    cursor.execute("DELETE FROM sqlite_sequence WHERE name = %s", [table])
+                cursor.execute("PRAGMA foreign_keys = OFF")
+                try:
+                    for table in tables:
+                        cursor.execute(f'DELETE FROM "{table}"')
+                        cursor.execute("DELETE FROM sqlite_sequence WHERE name = %s", [table])
+                finally:
+                    cursor.execute("PRAGMA foreign_keys = ON")
 
         states_cache = {}
         districts_cache = {}
