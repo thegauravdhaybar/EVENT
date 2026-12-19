@@ -775,3 +775,29 @@ class AdminUserUnblockAPIView(AdminUserBlockAPIView):
 
     block = False
     input_serializer = OptionalReasonInputSerializer
+
+
+class SupplierVerifyBankAPIView(APIView):
+    """#S POST /api/v1/supplier/kyc/verify-bank/ {"account_number", "ifsc", "account_holder_name"}"""
+
+    permission_classes = [IsSupplier]
+
+    def post(self, request):
+        from .bank_verification import verify_supplier_bank_account
+
+        account_number = (request.data.get("account_number") or "").strip()
+        ifsc = (request.data.get("ifsc") or "").strip()
+        account_holder_name = (request.data.get("account_holder_name") or "").strip()
+        if not account_number or not ifsc:
+            return Response(
+                {"message": "account_number and ifsc are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        supplier = get_object_or_404(SupplierProfile.objects.select_related("user"), user=request.user)
+        result = verify_supplier_bank_account(
+            supplier,
+            account_number=account_number,
+            ifsc=ifsc,
+            account_holder_name=account_holder_name,
+        )
+        return Response(result, status=status.HTTP_200_OK)

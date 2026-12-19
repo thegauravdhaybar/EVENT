@@ -39,6 +39,7 @@ urlpatterns = [
     path("supplier/kyc-documents/", views.SupplierDocumentListAPIView.as_view(), name="supplier-kyc-documents"),
     path("supplier/kyc-documents/upload/", views.SupplierDocumentUploadAPIView.as_view(), name="supplier-kyc-document-upload"),
     path("supplier/kyc-documents/delete/", views.SupplierDocumentDeleteAPIView.as_view(), name="supplier-kyc-document-delete"),
+    path("supplier/kyc/verify-bank/", views.SupplierVerifyBankAPIView.as_view(), name="supplier-kyc-verify-bank"),
 
     # ---- #A admin: suppliers (id goes in the JSON body) ---------------------
     path("admin/suppliers/search/", views.AdminSupplierSearchAPIView.as_view(), name="admin-supplier-search"),

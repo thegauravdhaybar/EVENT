@@ -120,6 +120,10 @@ class SupplierProfileSerializer(LocationOutputMixin, serializers.Serializer):
     address = serializers.CharField(read_only=True)
     about = serializers.CharField(read_only=True)
     approval_status = serializers.CharField(read_only=True)
+    bank_verified = serializers.BooleanField(read_only=True)
+    bank_registered_name = serializers.CharField(read_only=True)
+    bank_ifsc = serializers.CharField(read_only=True)
+    bank_last4 = serializers.CharField(read_only=True)
     status_reason = serializers.CharField(read_only=True)
     created_at = serializers.DateTimeField(read_only=True)
     updated_at = serializers.DateTimeField(read_only=True)
@@ -160,6 +164,10 @@ class AdminSupplierListSerializer(LocationOutputMixin, serializers.Serializer):
     is_user_active = serializers.BooleanField(source="user.is_active", read_only=True)
     business_name = serializers.CharField(read_only=True)
     approval_status = serializers.CharField(read_only=True)
+    bank_verified = serializers.BooleanField(read_only=True)
+    bank_registered_name = serializers.CharField(read_only=True)
+    bank_ifsc = serializers.CharField(read_only=True)
+    bank_last4 = serializers.CharField(read_only=True)
     created_at = serializers.DateTimeField(read_only=True)
 
 

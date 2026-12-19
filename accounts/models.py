@@ -109,6 +109,11 @@ class SupplierProfile(models.Model):
         blank=True,
         related_name="reviewed_suppliers",
     )
+    bank_verified = models.BooleanField(default=False)
+    bank_registered_name = models.CharField(max_length=150, blank=True)
+    bank_ifsc = models.CharField(max_length=11, blank=True)
+    bank_last4 = models.CharField(max_length=4, blank=True)
+    razorpay_validation_id = models.CharField(max_length=100, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
