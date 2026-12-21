@@ -46,7 +46,7 @@ SUPPLIERS = [
         ("Photography", "Wedding Photography - Candid + Traditional", "45000", "PER_EVENT"),
         ("Videography", "Cinematic Wedding Film", "60000", "PER_EVENT"),
     ]),
-    (2, "Sur Sangam Band", "Imran Shaikh", "Mumbai", "400001", "APPROVED", [
+    (2, "Sur Sangam Band", "Gaurii", "Mumbai", "400001", "APPROVED", [
         ("Band", "Baraat Band (20 members)", "35000", "PER_EVENT"),
         ("DJ", "DJ with Sound and Lights", "18000", "PER_EVENT"),
     ]),
