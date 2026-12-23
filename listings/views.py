@@ -479,6 +479,30 @@ class BrowseListingSearchAPIView(APIView):
             listings = listings.filter(
                 Q(title__icontains=text) | Q(description__icontains=text) | Q(supplier__business_name__icontains=text)
             )
+        if filters.get("lat") is not None and filters.get("lng") is not None:
+            lat = filters["lat"]
+            lng = filters["lng"]
+            radius_km = filters.get("radius_km", 50)
+            lat_delta = radius_km / 111.32
+            lng_delta = radius_km / (111.32 * max(math.cos(math.radians(lat)), 1e-6))
+            candidates = listings.filter(
+                supplier__city__latitude__isnull=False,
+                supplier__city__longitude__isnull=False,
+                supplier__city__latitude__range=(lat - lat_delta, lat + lat_delta),
+                supplier__city__longitude__range=(lng - lng_delta, lng + lng_delta),
+            ).values_list("id", "supplier__city__latitude", "supplier__city__longitude")
+
+            lat1 = math.radians(lat)
+            matching_ids = []
+            for lid, c_lat, c_lng in candidates:
+                lat2 = math.radians(float(c_lat))
+                dlat = lat2 - lat1
+                dlng = math.radians(float(c_lng) - lng)
+                a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlng / 2) ** 2
+                dist_km = 6371.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+                if dist_km <= radius_km:
+                    matching_ids.append(lid)
+            listings = listings.filter(id__in=matching_ids)
 
         order = {"newest": "-created_at", "price_low": "price", "price_high": "-price"}[filters["sort"]]
         listings = with_supplier_rating(listings.distinct().order_by(order, "-id"))

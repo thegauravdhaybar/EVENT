@@ -111,6 +111,8 @@ class PublicListingCardSerializer(serializers.Serializer):
     price_unit = serializers.CharField(read_only=True)
     business_name = serializers.CharField(source="supplier.business_name", read_only=True)
     supplier_city = serializers.CharField(source="supplier.city.name", read_only=True, default="")
+    latitude = serializers.FloatField(source="supplier.city.latitude", read_only=True, default=None)
+    longitude = serializers.FloatField(source="supplier.city.longitude", read_only=True, default=None)
     cover = serializers.SerializerMethodField()
     # Stars of the supplier (visible reviews). Filled by reviews.services.with_supplier_rating().
     rating_average = serializers.SerializerMethodField()
@@ -247,6 +249,9 @@ class BrowseSearchInputSerializer(LocationFilterInputSerializer):
     min_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
     max_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
     search = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    lat = serializers.FloatField(min_value=-90, max_value=90, required=False)
+    lng = serializers.FloatField(min_value=-180, max_value=180, required=False)
+    radius_km = serializers.FloatField(min_value=0.1, max_value=20000, required=False, default=50)
     sort = serializers.ChoiceField(choices=Sort.CHOICES, required=False, default="newest")
     page = serializers.IntegerField(required=False, min_value=1, default=1)
     page_size = serializers.IntegerField(required=False, min_value=1, max_value=50, default=20)
@@ -256,4 +261,8 @@ class BrowseSearchInputSerializer(LocationFilterInputSerializer):
         low, high = attrs.get("min_price"), attrs.get("max_price")
         if low is not None and high is not None and low > high:
             raise serializers.ValidationError({"max_price": ["max_price must be more than min_price."]})
+        has_lat = attrs.get("lat") is not None
+        has_lng = attrs.get("lng") is not None
+        if has_lat != has_lng:
+            raise serializers.ValidationError({"lat": ["Both lat and lng must be provided together."]})
         return attrs
