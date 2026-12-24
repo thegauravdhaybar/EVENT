@@ -745,3 +745,65 @@ class MyLeadMarkDoneAPIView(APIView):
         return lead_response(request, lead.pk)
 
 
+
+
+class MyRequestFeeCreateOrderAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/fee/create-order/  {"id"} -> Razorpay order for ₹100 repeat order fee."""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        from django.conf import settings
+        from payments import razorpay
+
+        request_id = request.data.get("id")
+        if not request_id:
+            return Response({"message": "id is required."}, status=status.HTTP_400_BAD_REQUEST)
+        event_request = get_my_request(request, request_id)
+        if event_request.is_fee_paid:
+            return Response({"message": "Fee already paid.", "is_fee_paid": True})
+
+        order = razorpay.create_order(
+            amount_paise=10000,
+            currency="INR",
+            receipt=f"req_fee_{event_request.pk}",
+            notes={"request_id": str(event_request.pk), "customer_id": str(request.user.pk)},
+        )
+        return Response(
+            {
+                "order_id": order["id"],
+                "amount": 10000,
+                "currency": "INR",
+                "key_id": settings.RAZORPAY_KEY_ID,
+            }
+        )
+
+
+class MyRequestFeeVerifyAPIView(APIView):
+    """#C  POST /api/v1/customer/requests/fee/verify/  {"id", "razorpay_order_id", "razorpay_payment_id", "razorpay_signature"}"""
+
+    permission_classes = [IsCustomer]
+
+    def post(self, request):
+        from decimal import Decimal
+        from payments import razorpay
+
+        request_id = request.data.get("id")
+        order_id = request.data.get("razorpay_order_id", "")
+        payment_id = request.data.get("razorpay_payment_id", "")
+        signature = request.data.get("razorpay_signature", "")
+
+        if not all([request_id, order_id, payment_id, signature]):
+            return Response(
+                {"message": "id, razorpay_order_id, razorpay_payment_id, and razorpay_signature are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        event_request = get_my_request(request, request_id)
+        if not razorpay.check_payment_signature(order_id, payment_id, signature):
+            return Response({"message": "Invalid payment signature."}, status=status.HTTP_400_BAD_REQUEST)
+
+        event_request.submission_fee = Decimal("100.00")
+        event_request.is_fee_paid = True
+        event_request.save(update_fields=["submission_fee", "is_fee_paid", "updated_at"])
+        return Response({"message": "Fee paid successfully.", "is_fee_paid": True})

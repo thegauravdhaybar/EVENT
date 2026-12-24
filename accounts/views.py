@@ -9,6 +9,7 @@ import math
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import update_last_login
+from django.utils import timezone
 from django.db import IntegrityError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
@@ -150,11 +151,32 @@ class LoginAPIView(APIView):
             password=serializer.validated_data["password"],
         )
         if user is None:
-            # Same message for wrong email, wrong password and blocked user.
-            return Response(
-                {"message": "Invalid email or password.", "errors": {}},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
+            candidate = User.objects.filter(email=serializer.validated_data["email"].strip().lower()).first()
+            if (
+                candidate is not None
+                and candidate.check_password(serializer.validated_data["password"])
+                and (candidate.deactivated_at is not None or candidate.deletion_scheduled_at is not None)
+            ):
+                if candidate.deletion_scheduled_at is not None and candidate.deletion_scheduled_at <= timezone.now():
+                    return Response(
+                        {"message": "This account has been permanently deleted.", "errors": {}},
+                        status=status.HTTP_401_UNAUTHORIZED,
+                    )
+                return Response(
+                    {
+                        "message": "Your account is deactivated. If you want to activate it, click on the Activate button.",
+                        "code": "account_deactivated",
+                        "deletion_scheduled_at": candidate.deletion_scheduled_at,
+                        "errors": {},
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            else:
+                # Same message for wrong email, wrong password and blocked user.
+                return Response(
+                    {"message": "Invalid email or password.", "errors": {}},
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
 
         update_last_login(None, user)
         tokens = services.create_tokens_for_user(user)
@@ -801,3 +823,164 @@ class SupplierVerifyBankAPIView(APIView):
             account_holder_name=account_holder_name,
         )
         return Response(result, status=status.HTTP_200_OK)
+
+
+# ===========================================================================
+# Self-service account deactivation & 7-day soft deletion (email OTP)
+# ===========================================================================
+
+
+class AccountDeactivateOTPSendAPIView(APIView):
+    """POST /api/v1/account/deactivate/otp/send/ -> emails an OTP to confirm deactivation."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "auth_otp"
+
+    def post(self, request):
+        services.send_otp(request.user, OTPChallenge.Purpose.DEACTIVATE_ACCOUNT)
+        return Response({"message": "A deactivation code has been sent to your email."})
+
+
+class AccountDeactivateConfirmAPIView(APIView):
+    """POST /api/v1/account/deactivate/confirm/ {"otp"} -> deactivates account until next login."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "auth_otp"
+
+    def post(self, request):
+        serializer = OTPVerifyInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        services.verify_otp(
+            request.user,
+            OTPChallenge.Purpose.DEACTIVATE_ACCOUNT,
+            serializer.validated_data["otp"],
+        )
+        request.user.deactivated_at = timezone.now()
+        request.user.save(update_fields=["deactivated_at"])
+        services.set_user_active(request.user, False)
+        return Response({"message": "Your account has been deactivated. Log in anytime to reactivate it."})
+
+
+class AccountDeleteOTPSendAPIView(APIView):
+    """POST /api/v1/account/delete/otp/send/ -> emails an OTP to confirm 7-day soft deletion."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "auth_otp"
+
+    def post(self, request):
+        services.send_otp(request.user, OTPChallenge.Purpose.DELETE_ACCOUNT)
+        return Response({"message": "A deletion confirmation code has been sent to your email."})
+
+
+class AccountDeleteConfirmAPIView(APIView):
+    """POST /api/v1/account/delete/confirm/ {"otp"} -> schedules account deletion in 7 days."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "auth_otp"
+
+    def post(self, request):
+        from datetime import timedelta
+
+        serializer = OTPVerifyInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        services.verify_otp(
+            request.user,
+            OTPChallenge.Purpose.DELETE_ACCOUNT,
+            serializer.validated_data["otp"],
+        )
+        scheduled_at = timezone.now() + timedelta(days=7)
+        request.user.deletion_scheduled_at = scheduled_at
+        request.user.save(update_fields=["deletion_scheduled_at"])
+        services.set_user_active(request.user, False)
+        return Response(
+            {
+                "message": "Your account is scheduled for deletion in 7 days. Log in before then to cancel.",
+                "deletion_scheduled_at": scheduled_at,
+            }
+        )
+
+
+class AccountActivateOTPSendAPIView(APIView):
+    """POST /api/v1/account/activate/otp/send/ {"email", "password"} -> sends an OTP to reactivate."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_otp"
+
+    def post(self, request):
+        serializer = LoginInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        email = serializer.validated_data["email"].strip().lower()
+        password = serializer.validated_data["password"]
+        candidate = User.objects.filter(email=email).first()
+
+        if (
+            candidate is None
+            or not candidate.check_password(password)
+            or (candidate.deactivated_at is None and candidate.deletion_scheduled_at is None)
+        ):
+            return Response(
+                {"message": "Invalid email or password.", "errors": {}},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        if candidate.deletion_scheduled_at is not None and candidate.deletion_scheduled_at <= timezone.now():
+            return Response(
+                {"message": "This account has been permanently deleted.", "errors": {}},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        services.send_otp(candidate, OTPChallenge.Purpose.ACTIVATE_ACCOUNT)
+        return Response({"message": "An activation code has been sent to your email."})
+
+
+class AccountActivateAPIView(APIView):
+    """POST /api/v1/account/activate/ {"email", "password", "otp"} -> verifies OTP, reactivates, and logs in."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_login"
+
+    def post(self, request):
+        login_serializer = LoginInputSerializer(data=request.data)
+        login_serializer.is_valid(raise_exception=True)
+        otp_serializer = OTPVerifyInputSerializer(data=request.data)
+        otp_serializer.is_valid(raise_exception=True)
+
+        email = login_serializer.validated_data["email"].strip().lower()
+        password = login_serializer.validated_data["password"]
+        candidate = User.objects.filter(email=email).first()
+
+        if (
+            candidate is None
+            or not candidate.check_password(password)
+            or (candidate.deactivated_at is None and candidate.deletion_scheduled_at is None)
+        ):
+            return Response(
+                {"message": "Invalid email or password.", "errors": {}},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        if candidate.deletion_scheduled_at is not None and candidate.deletion_scheduled_at <= timezone.now():
+            return Response(
+                {"message": "This account has been permanently deleted.", "errors": {}},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        services.verify_otp(
+            candidate,
+            OTPChallenge.Purpose.ACTIVATE_ACCOUNT,
+            otp_serializer.validated_data["otp"],
+        )
+
+        candidate.is_active = True
+        candidate.deactivated_at = None
+        candidate.deletion_scheduled_at = None
+        candidate.save(update_fields=["is_active", "deactivated_at", "deletion_scheduled_at"])
+
+        update_last_login(None, candidate)
+        tokens = services.create_tokens_for_user(candidate)
+        return Response({**tokens, "user": UserSerializer(candidate, context={"request": request}).data})

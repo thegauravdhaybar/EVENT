@@ -29,6 +29,14 @@ urlpatterns = [
 
     # ---- #A #S #C: forgot password (public) -------------------------------
     path("auth/password/forgot/", views.ForgotPasswordAPIView.as_view(), name="auth-password-forgot"),
+
+    # ---- Self-service account deactivation & 7-day soft deletion (email OTP) ----
+    path("account/deactivate/otp/send/", views.AccountDeactivateOTPSendAPIView.as_view(), name="account-deactivate-otp-send"),
+    path("account/deactivate/confirm/", views.AccountDeactivateConfirmAPIView.as_view(), name="account-deactivate-confirm"),
+    path("account/delete/otp/send/", views.AccountDeleteOTPSendAPIView.as_view(), name="account-delete-otp-send"),
+    path("account/delete/confirm/", views.AccountDeleteConfirmAPIView.as_view(), name="account-delete-confirm"),
+    path("account/activate/otp/send/", views.AccountActivateOTPSendAPIView.as_view(), name="account-activate-otp-send"),
+    path("account/activate/", views.AccountActivateAPIView.as_view(), name="account-activate"),
     path("auth/password/reset/", views.ResetPasswordAPIView.as_view(), name="auth-password-reset"),
 
     # ---- #C customer -------------------------------------------------------

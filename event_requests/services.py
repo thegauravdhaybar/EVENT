@@ -144,6 +144,22 @@ def submit_request(event_request, user, acknowledge_sequential=False):
                 "items",
             )
 
+    has_prior_order = (
+        EventRequest.objects.filter(customer=event_request.customer)
+        .exclude(pk=event_request.pk)
+        .exclude(status=Status.DRAFT)
+        .exists()
+    )
+    required_fee = Decimal("100.00") if has_prior_order else Decimal("0.00")
+    if event_request.submission_fee != required_fee:
+        event_request.submission_fee = required_fee
+        event_request.save(update_fields=["submission_fee", "updated_at"])
+    if required_fee > 0 and not event_request.is_fee_paid:
+        raise error(
+            "Your first event order is free. A ₹100 fee is required for subsequent event orders.",
+            "submission_fee",
+        )
+
     now = timezone.now()
     with transaction.atomic():
         event_request.sequential_acknowledged = True

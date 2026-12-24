@@ -64,6 +64,9 @@ class EventRequest(models.Model):
     # Customer acknowledgement of sequential supplier contact before submission.
     sequential_acknowledged = models.BooleanField(default=False)
     sequential_acknowledged_at = models.DateTimeField(null=True, blank=True)
+    # First event order is free; subsequent event orders require a Rs 100 fee.
+    submission_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    is_fee_paid = models.BooleanField(default=False)
     # When the customer was asked to review (sent once, after COMPLETED).
     review_requested_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

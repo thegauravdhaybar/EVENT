@@ -41,6 +41,9 @@ class User(AbstractUser):
     )
     # True after the user confirms the OTP sent to their email.
     is_verified = models.BooleanField(default=False)
+    # Self-service deactivation / 7-day soft-delete timestamps.
+    deactivated_at = models.DateTimeField(null=True, blank=True)
+    deletion_scheduled_at = models.DateTimeField(null=True, blank=True)
     # Saved as "profile/user<id>.<jpg|png|webp>". Only the path is in MySQL.
     photo = models.FileField(upload_to="profile/", max_length=255, null=True, blank=True)
 
@@ -175,6 +178,9 @@ class OTPChallenge(models.Model):
         REGISTER = "REGISTER", "Register"
         VERIFY_ACCOUNT = "VERIFY_ACCOUNT", "Verify account"
         RESET_PASSWORD = "RESET_PASSWORD", "Reset password"
+        DEACTIVATE_ACCOUNT = "DEACTIVATE_ACCOUNT", "Deactivate account"
+        DELETE_ACCOUNT = "DELETE_ACCOUNT", "Delete account"
+        ACTIVATE_ACCOUNT = "ACTIVATE_ACCOUNT", "Activate account"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
