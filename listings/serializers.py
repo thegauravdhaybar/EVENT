@@ -26,6 +26,8 @@ class MediaSerializer(serializers.Serializer):
     caption = serializers.CharField(read_only=True)
     sort_order = serializers.IntegerField(read_only=True)
     is_cover = serializers.BooleanField(read_only=True)
+    business_index = serializers.IntegerField(read_only=True)
+    business_category = serializers.CharField(read_only=True)
 
     def get_file_url(self, media):
         return file_url(media.file, self.context.get("request"))
@@ -48,6 +50,8 @@ class ListingCardSerializer(serializers.Serializer):
     price = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     price_unit = serializers.CharField(read_only=True)
     status = serializers.CharField(read_only=True)
+    is_package = serializers.BooleanField(read_only=True)
+    package_businesses = serializers.JSONField(read_only=True)
     cover = serializers.SerializerMethodField()
     created_at = serializers.DateTimeField(read_only=True)
 
@@ -113,6 +117,8 @@ class PublicListingCardSerializer(serializers.Serializer):
     supplier_city = serializers.CharField(source="supplier.city.name", read_only=True, default="")
     latitude = serializers.FloatField(source="supplier.city.latitude", read_only=True, default=None)
     longitude = serializers.FloatField(source="supplier.city.longitude", read_only=True, default=None)
+    is_package = serializers.BooleanField(read_only=True)
+    package_businesses = serializers.JSONField(read_only=True)
     cover = serializers.SerializerMethodField()
     # Stars of the supplier (visible reviews). Filled by reviews.services.with_supplier_rating().
     rating_average = serializers.SerializerMethodField()
@@ -157,14 +163,32 @@ class IdInputSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
 
 
+PACKAGE_PRICE_UNIT_CHOICES = (
+    ("PER_EVENT", "Per event"),
+    ("PER_PLATE", "Per plate"),
+    ("PER_DAY", "Per day"),
+    ("PER_HOUR", "Per hour"),
+    ("PER_PACKAGE", "Per package"),
+)
+
+
+class PackageBusinessItemSerializer(serializers.Serializer):
+    category = serializers.CharField(max_length=100)
+    details = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
+    price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
+    price_unit = serializers.ChoiceField(choices=PACKAGE_PRICE_UNIT_CHOICES)
+
+
 class ListingInputSerializer(serializers.Serializer):
     """Supplier create (required fields) and update (partial=True)."""
 
     category_id = serializers.IntegerField(min_value=1)
     title = serializers.CharField(max_length=150)
     description = serializers.CharField(max_length=5000, required=False, allow_blank=True)
-    price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
+    price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
     price_unit = serializers.ChoiceField(choices=Listing.PriceUnit.choices, required=False)
+    is_package = serializers.BooleanField(required=False, default=False)
+    package_businesses = PackageBusinessItemSerializer(many=True, required=False, default=list)
     event_type_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1), required=False, max_length=50
     )
@@ -246,6 +270,7 @@ class BrowseSearchInputSerializer(LocationFilterInputSerializer):
 
     category_id = serializers.IntegerField(min_value=1, required=False)
     event_type_id = serializers.IntegerField(min_value=1, required=False)
+    is_package = serializers.BooleanField(required=False, allow_null=True, default=None)
     min_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
     max_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
     search = serializers.CharField(max_length=100, required=False, allow_blank=True)

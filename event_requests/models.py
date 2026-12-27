@@ -69,6 +69,7 @@ class EventRequest(models.Model):
     is_fee_paid = models.BooleanField(default=False)
     # When the customer was asked to review (sent once, after COMPLETED).
     review_requested_at = models.DateTimeField(null=True, blank=True)
+    selected_package_services = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -116,6 +117,7 @@ class EventRequestItem(models.Model):
     )
     quantity = models.PositiveIntegerField(default=1)
     notes = models.TextField(blank=True)
+    selected_package_services = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -143,6 +145,7 @@ class EventRequestItemSupplierPreference(models.Model):
     listing = models.ForeignKey("listings.Listing", on_delete=models.CASCADE, related_name="+")
     priority = models.PositiveIntegerField()
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True)
+    selected_package_services = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -170,6 +173,7 @@ class RequestStatusHistory(models.Model):
         null=True,
         related_name="+",
     )
+    selected_package_services = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -182,6 +186,7 @@ class RequestNote(models.Model):
     request = models.ForeignKey(EventRequest, on_delete=models.CASCADE, related_name="admin_notes")
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     text = models.TextField()
+    selected_package_services = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -225,6 +230,7 @@ class Lead(models.Model):
     viewed_at = models.DateTimeField(null=True, blank=True)
     responded_at = models.DateTimeField(null=True, blank=True)
     sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    selected_package_services = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

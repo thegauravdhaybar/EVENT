@@ -335,6 +335,8 @@ class AdminListingSearchAPIView(APIView):
             listings = listings.filter(supplier_id=filters["supplier_id"])
         if filters.get("category_id"):
             listings = listings.filter(category_id=filters["category_id"])
+        if filters.get("is_package") is not None:
+            listings = listings.filter(is_package=filters["is_package"])
         listings = filter_by_location(listings, filters, "cities")
         if filters.get("search"):
             text = filters["search"]
@@ -467,6 +469,8 @@ class BrowseListingSearchAPIView(APIView):
         listings = services.visible_listings().select_related("category", "supplier__city").prefetch_related("media")
         if filters.get("category_id"):
             listings = listings.filter(category_id=filters["category_id"])
+        if filters.get("is_package") is not None:
+            listings = listings.filter(is_package=filters["is_package"])
         listings = filter_by_location(listings, filters, "cities")
         if filters.get("event_type_id"):
             listings = listings.filter(event_types__id=filters["event_type_id"])

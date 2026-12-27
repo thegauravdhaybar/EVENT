@@ -55,6 +55,7 @@ class CityListAPIView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = []
 
     def get(self, request):
         cities = City.objects.filter(is_active=True, state__is_active=True).select_related("state")
@@ -66,6 +67,7 @@ class StateListAPIView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = []
 
     def get(self, request):
         return Response(StateSerializer(State.objects.filter(is_active=True), many=True).data)
@@ -79,6 +81,7 @@ class CitySearchAPIView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = []
 
     def post(self, request):
         serializer = CitySearchInputSerializer(data=request.data)
@@ -101,6 +104,7 @@ class PincodeLookupAPIView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = []
 
     def post(self, request):
         serializer = PincodeLookupInputSerializer(data=request.data)

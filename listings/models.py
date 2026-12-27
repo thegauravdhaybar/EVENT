@@ -54,6 +54,10 @@ class Listing(models.Model):
         blank=True,
         related_name="+",
     )
+    is_package = models.BooleanField(default=False)
+    package_businesses = models.JSONField(default=list, blank=True)
+    business_index = models.PositiveIntegerField(null=True, blank=True)
+    business_category = models.CharField(max_length=100, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -87,6 +91,10 @@ class ListingMedia(models.Model):
     caption = models.CharField(max_length=200, blank=True)
     sort_order = models.PositiveIntegerField(default=0)
     is_cover = models.BooleanField(default=False)
+    is_package = models.BooleanField(default=False)
+    package_businesses = models.JSONField(default=list, blank=True)
+    business_index = models.PositiveIntegerField(null=True, blank=True)
+    business_category = models.CharField(max_length=100, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

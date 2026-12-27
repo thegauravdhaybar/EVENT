@@ -112,11 +112,13 @@ class SupplierProfile(models.Model):
         blank=True,
         related_name="reviewed_suppliers",
     )
-    bank_verified = models.BooleanField(default=False)
-    bank_registered_name = models.CharField(max_length=150, blank=True)
-    bank_ifsc = models.CharField(max_length=11, blank=True)
-    bank_last4 = models.CharField(max_length=4, blank=True)
-    razorpay_validation_id = models.CharField(max_length=100, blank=True)
+    aadhaar_number = models.CharField(max_length=20, blank=True)
+    visiting_card_details = models.CharField(max_length=255, blank=True)
+    shop_act_license_number = models.CharField(max_length=100, blank=True)
+    # List of {"category": "...", "details": "..."} for one or more businesses.
+    business_details = models.JSONField(default=list, blank=True)
+    # True when supplier has multiple businesses (shown as a package); False for a single business.
+    is_package = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -137,6 +139,9 @@ class SupplierDocument(models.Model):
     """KYC file of a supplier. The file lives in the private S3 bucket."""
 
     class DocumentType(models.TextChoices):
+        AADHAAR_CARD = "AADHAAR_CARD", "Aadhaar Card"
+        VISITING_CARD = "VISITING_CARD", "Visiting Card"
+        SHOP_ACT_LICENSE = "SHOP_ACT_LICENSE", "Shop Act License"
         ID_PROOF = "ID_PROOF", "ID proof"
         BUSINESS_PROOF = "BUSINESS_PROOF", "Business proof"
         ADDRESS_PROOF = "ADDRESS_PROOF", "Address proof"
