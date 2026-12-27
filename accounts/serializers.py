@@ -123,6 +123,11 @@ class SupplierProfileSerializer(LocationOutputMixin, serializers.Serializer):
     aadhaar_number = serializers.CharField(read_only=True)
     visiting_card_details = serializers.CharField(read_only=True)
     shop_act_license_number = serializers.CharField(read_only=True)
+    google_map_url = serializers.URLField(read_only=True)
+    instagram_url = serializers.URLField(read_only=True)
+    facebook_url = serializers.URLField(read_only=True)
+    youtube_url = serializers.URLField(read_only=True)
+    website_url = serializers.URLField(read_only=True)
     business_details = serializers.JSONField(read_only=True)
     is_package = serializers.BooleanField(read_only=True)
     status_reason = serializers.CharField(read_only=True)
@@ -342,6 +347,16 @@ class SupplierProfileInputSerializer(ProfileLocationInputMixin, serializers.Seri
     address = serializers.CharField(max_length=500, required=False, allow_blank=True)
     pincode = serializers.CharField(max_length=6)
     about = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+    google_map_url = serializers.URLField(max_length=500, required=False, allow_blank=True)
+    instagram_url = serializers.URLField(max_length=500, required=False, allow_blank=True)
+    facebook_url = serializers.URLField(max_length=500, required=False, allow_blank=True)
+    youtube_url = serializers.URLField(max_length=500, required=False, allow_blank=True)
+    website_url = serializers.URLField(max_length=500, required=False, allow_blank=True)
+    aadhaar_number = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    visiting_card_details = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    shop_act_license_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    is_package = serializers.BooleanField(required=False, default=False)
+    business_details = serializers.ListField(child=serializers.DictField(), required=False, default=list)
 
 
 class FileUploadInputSerializer(serializers.Serializer):

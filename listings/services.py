@@ -147,11 +147,11 @@ def add_media(listing, *, uploaded_file, caption=""):
 
     if file_type == "mp4":
         media_type, max_mb, max_count = (
-            ListingMedia.MediaType.VIDEO, settings.LISTING_VIDEO_MAX_MB, settings.LISTING_MAX_VIDEOS,
+            ListingMedia.MediaType.VIDEO, settings.LISTING_VIDEO_MAX_MB, 10,
         )
     else:
         media_type, max_mb, max_count = (
-            ListingMedia.MediaType.IMAGE, settings.LISTING_IMAGE_MAX_MB, settings.LISTING_MAX_IMAGES,
+            ListingMedia.MediaType.IMAGE, settings.LISTING_IMAGE_MAX_MB, 50,
         )
 
     if uploaded_file.size > max_mb * 1024 * 1024:

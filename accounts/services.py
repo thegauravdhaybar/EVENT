@@ -358,6 +358,40 @@ def change_supplier_status(profile, *, new_status, admin_user, reason=""):
         "approval_status", "status_reason", "reviewed_at", "reviewed_by", "updated_at",
     ])
 
+    if new_status == SupplierProfile.ApprovalStatus.APPROVED and profile.business_details:
+        from decimal import Decimal
+        from listings.models import Listing
+
+        if not Listing.objects.filter(supplier=profile).exists():
+            Category = Listing._meta.get_field("category").related_model
+            first_cat_name = str(profile.business_details[0].get("category", "")).strip()
+            cat = (
+                Category.objects.filter(is_active=True, name__iexact=first_cat_name).first()
+                or Category.objects.filter(is_active=True).first()
+            )
+            if cat is not None:
+                total_price = sum(
+                    (Decimal(str(item.get("price") or 0)) for item in profile.business_details),
+                    Decimal("0.00"),
+                )
+                first_unit = profile.business_details[0].get("price_unit") or Listing.PriceUnit.PER_EVENT
+                if first_unit not in dict(Listing.PriceUnit.choices):
+                    first_unit = Listing.PriceUnit.PER_EVENT
+                listing = Listing.objects.create(
+                    supplier=profile,
+                    category=cat,
+                    title=profile.business_name,
+                    description=profile.about or profile.business_name,
+                    price=total_price,
+                    price_unit=first_unit,
+                    is_package=profile.is_package,
+                    package_businesses=profile.business_details,
+                    status=Listing.Status.APPROVED,
+                    serves_all_cities=True,
+                )
+                if profile.city_id:
+                    listing.cities.add(profile.city_id)
+
     after = {"approval_status": profile.approval_status, "status_reason": profile.status_reason}
     return before, after
 

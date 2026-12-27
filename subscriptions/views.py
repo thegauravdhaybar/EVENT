@@ -86,7 +86,7 @@ class MySubscriptionAPIView(APIView):
             "has_active_plan": current is not None,
             "current": SubscriptionSerializer(current).data if current else None,
             "days_left": services.days_left(current),
-            "listings_used": count_active_listings(supplier),
+            "listings_used": max(count_active_listings(supplier), len(supplier.business_details or [])),
             "listings_limit": current.max_active_listings if current else 0,
             "upcoming": SubscriptionSerializer(upcoming, many=True).data,
         })

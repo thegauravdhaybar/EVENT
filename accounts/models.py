@@ -115,6 +115,11 @@ class SupplierProfile(models.Model):
     aadhaar_number = models.CharField(max_length=20, blank=True)
     visiting_card_details = models.CharField(max_length=255, blank=True)
     shop_act_license_number = models.CharField(max_length=100, blank=True)
+    google_map_url = models.URLField(max_length=500, blank=True)
+    instagram_url = models.URLField(max_length=500, blank=True)
+    facebook_url = models.URLField(max_length=500, blank=True)
+    youtube_url = models.URLField(max_length=500, blank=True)
+    website_url = models.URLField(max_length=500, blank=True)
     # List of {"category": "...", "details": "..."} for one or more businesses.
     business_details = models.JSONField(default=list, blank=True)
     # True when supplier has multiple businesses (shown as a package); False for a single business.
