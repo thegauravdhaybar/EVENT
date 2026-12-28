@@ -46,7 +46,7 @@ class CategoryListAPIView(APIView):
 
     def get(self, request):
         categories = Category.objects.filter(is_active=True)
-        return Response(CategorySerializer(categories, many=True).data)
+        return Response(CategorySerializer(categories, many=True, context={"request": request}).data)
 
 
 class EventTypeListAPIView(APIView):
@@ -99,6 +99,18 @@ class AdminCategoryDetailAPIView(CategoryAdminMixin, CatalogAdminDetailAPIView):
 
 class AdminCategoryUpdateAPIView(CategoryAdminMixin, CatalogAdminUpdateAPIView):
     """#A  POST /api/v1/admin/catalog/categories/update/   {"id", ...}"""
+
+    def post(self, request):
+        response = super().post(request)
+        if response.status_code == 200:
+            cat = Category.objects.filter(pk=request.data.get("id")).first()
+            if cat and str(request.data.get("remove_image", "")).lower() in {"true", "1"}:
+                if cat.image:
+                    cat.image.delete(save=False)
+                    cat.image = None
+                    cat.save(update_fields=["image"])
+                    response.data = AdminCategorySerializer(cat, context={"request": request}).data
+        return response
 
 
 class AdminCategoryDeleteAPIView(CategoryAdminMixin, CatalogAdminDeleteAPIView):

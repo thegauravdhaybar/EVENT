@@ -11,6 +11,7 @@ class Category(models.Model):
     name = models.CharField(max_length=100, unique=True)
     description = models.CharField(max_length=255, blank=True)
     icon = models.CharField(max_length=100, blank=True)  # icon name used by the apps
+    image = models.FileField(upload_to="categories/", max_length=255, null=True, blank=True)
     sort_order = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)

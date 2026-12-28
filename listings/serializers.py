@@ -185,7 +185,10 @@ class PackageBusinessItemSerializer(serializers.Serializer):
     category = serializers.CharField(max_length=100)
     details = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
     price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
-    price_unit = serializers.ChoiceField(choices=PACKAGE_PRICE_UNIT_CHOICES)
+    price_unit = serializers.CharField(max_length=50)
+
+    def validate_price(self, value):
+        return str(value)
 
 
 class ListingInputSerializer(serializers.Serializer):
