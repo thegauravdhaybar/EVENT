@@ -15,10 +15,11 @@ class CategorySerializer(serializers.Serializer):
     sort_order = serializers.IntegerField(read_only=True)
 
     def get_image_url(self, category):
-        if not category.image:
+        img = getattr(category, "image", None)
+        if not img:
             return None
         request = self.context.get("request")
-        url = category.image.url
+        url = img.url
         return request.build_absolute_uri(url) if request else url
 
 
@@ -30,10 +31,11 @@ class EventTypeSerializer(serializers.Serializer):
     sort_order = serializers.IntegerField(read_only=True)
 
     def get_image_url(self, category):
-        if not category.image:
+        img = getattr(category, "image", None)
+        if not img:
             return None
         request = self.context.get("request")
-        url = category.image.url
+        url = img.url
         return request.build_absolute_uri(url) if request else url
 
 
@@ -45,10 +47,11 @@ class VenueTypeSerializer(serializers.Serializer):
     sort_order = serializers.IntegerField(read_only=True)
 
     def get_image_url(self, category):
-        if not category.image:
+        img = getattr(category, "image", None)
+        if not img:
             return None
         request = self.context.get("request")
-        url = category.image.url
+        url = img.url
         return request.build_absolute_uri(url) if request else url
 
 

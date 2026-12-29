@@ -32,17 +32,19 @@ def review_deadline_start():
 
 
 def connections_to_review(customer):
-    """Connected suppliers of my COMPLETED requests that I have not reviewed yet (still in the window)."""
+    """Connected suppliers of my COMPLETED requests or supplier-marked-done connections not yet reviewed."""
+    from django.db.models import Q
+
     close_past_requests(customer=customer)  # requests past their date complete now (no worker needed)
     return (
         Connection.objects.filter(
+            Q(request__status=EventRequest.Status.COMPLETED, request__completed_at__gte=review_deadline_start())
+            | Q(job_done_at__isnull=False),
             request__customer=customer,
-            request__status=EventRequest.Status.COMPLETED,
-            request__completed_at__gte=review_deadline_start(),
             review__isnull=True,
         )
         .select_related("supplier", "request_item__category", "request__event_type", "lead__listing")
-        .order_by("-request__completed_at", "id")
+        .order_by("-job_done_at", "-request__completed_at", "id")
     )
 
 
@@ -56,7 +58,7 @@ def create_review(customer, *, connection_id, rating, comment, delivered):
     if connection is None:
         raise error("Supplier connection not found.", "connection_id")
     event_request = connection.request
-    if event_request.status != EventRequest.Status.COMPLETED:
+    if event_request.status != EventRequest.Status.COMPLETED and connection.job_done_at is None:
         raise error("You can review after your event is completed.")
     if event_request.completed_at and event_request.completed_at < review_deadline_start():
         raise error(f"Reviews can be written up to {settings.REVIEW_WINDOW_DAYS} days after the event.")
